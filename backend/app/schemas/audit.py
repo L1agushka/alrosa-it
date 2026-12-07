@@ -56,6 +56,8 @@ class AuditSessionListItem(ORMModel):
     target_os_id: int
     created_at: datetime
     summary: AuditSessionSummary | None = None
+    rules_version: int = 1
+    source_audit_id: int | None = None
 
 
 class AuditSessionRead(AuditSessionListItem):
@@ -83,3 +85,8 @@ class AuditUploadResponse(BaseModel):
     target_os: str
     created_at: datetime
     summary: AuditSessionSummary
+    rules_version: int = 2
+
+
+class AuditRecheckRequest(BaseModel):
+    target_os: str | None = Field(default=None, min_length=1, max_length=255)

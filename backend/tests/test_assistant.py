@@ -272,6 +272,7 @@ def test_other_viewer_cannot_read_registry_or_derived_statistics(editable):
                 assert response.headers['Cache-Control'] == 'no-store'
             assert other.get('/api/v1/audit/history').json() == []
             assert other.get('/api/v1/audit/latest').json() is None
+            assert other.post(f'/api/v1/audit/history/{audit_id}/recheck', json={}).status_code == 403
     finally:
         with SessionLocal.begin() as db:
             db.delete(db.get(User, user_id))

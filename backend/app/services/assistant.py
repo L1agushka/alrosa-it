@@ -137,7 +137,7 @@ class AssistantService:
             if not preview["affected_rows"]:
                 raise AuditError("no_changes", "Предложение не меняет значения реестра", 422)
             command = ImportAudit(inventory_csv(items), "assistant_" + turn.id[:8] + ".csv", context["target_os"], owner_id)
-            result = AuditService(AuditUnitOfWork(self.work.db)).stage_import(command, parse_inventory(command))
+            result = AuditService(AuditUnitOfWork(self.work.db)).stage_import(command, parse_inventory(command), source_audit_id=expected_base)
             self.repository.bind_applied(chat, turn, result.id)
             return {"audit_id": result.id, "affected_rows": preview["affected_rows"], "summary": result.summary}
 

@@ -57,14 +57,14 @@ class AssistantRepository:
             .join(Workstation, Workstation.id == Assessment.workstation_id)
             .where(Workstation.audit_session_id == audit_id).group_by(AssessmentBlocker.message)
             .order_by(func.count(func.distinct(Workstation.id)).desc(), AssessmentBlocker.message).limit(5)).all()
-        return {"audit_id": audit.id, "filename": audit.filename, "summary": audit.summary,
+        return {"audit_id": audit.id, "filename": audit.filename, "summary": audit.summary, "rules_version": audit.rules_version,
                 "target_os": audit.target_os_name,
                 "groups": [{"name": name, "count": count} for name, count in groups],
                 "software_issues": [{"reason": message, "occurrences": count} for message, count in issues],
                 "distribution": [{"department": name or "Без подразделения", "status": status.value if status else "unassessed", "count": count}
                                  for name, status, count in distribution],
                 "obstacles": [{"reason": message, "workstations": count} for message, count in obstacles],
-                "notice": "Исторический расчёт v1. Количество причин не равно числу рабочих мест. Полнота совместимости не подтверждена."}
+                "notice": "Сохранённая проверка. Рабочие сценарии и полноту совместимости нужно подтвердить."}
 
     def create(self, owner_id: int, title: str, audit_id: int | None) -> ConversationRead:
         row = Conversation(id=str(uuid4()), owner_id=owner_id, title=title, audit_session_id=audit_id)

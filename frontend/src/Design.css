@@ -206,3 +206,8 @@ textarea { resize:vertical; }
 .diagram-column:has(.diagram-viewer) .diagram-viewer>svg { height:560px; }
 @media(max-width:760px) { .clarification-dialog-header { padding:16px; }.clarification-dialog-header h2 { font-size:20px; }.clarification-dialog-body { padding:20px 16px; }.diagram-column:has(.diagram-viewer) .diagram-viewer>svg { height:560px; } }
 .dialogue-stream { position:relative; }
+.audit-history-controls { justify-content:flex-start; align-items:end; gap:12px 16px; margin-bottom:32px; }
+.audit-history-controls label { display:grid; gap:4px; min-width:0; max-width:100%; color:var(--muted); }
+.audit-history-controls select { width:min(380px,100%); min-width:0; }
+.audit-common-issues { margin:24px 0; }
+.audit-common-issues p { margin:0; overflow-wrap:anywhere; }

@@ -55,12 +55,24 @@ def test_same_software_different_groups_and_history(client, groups):
     set_policy(client, groups[1], minRam=32)
     history_again = client.get(f'/api/v1/audit/history/{report["id"]}').json()
     assert history_again["workstations"][1]["assessment"]["wave"] == 1
+    repeated = client.post(f'/api/v1/audit/history/{report["id"]}/recheck', json={})
+    assert repeated.status_code == 201, repeated.text
+    assert repeated.json()['rules_version'] == 2
+    with SessionLocal() as db:
+        source = db.get(AuditSession, report['id'])
+        new = db.get(AuditSession, repeated.json()['id'])
+        assert source.id == new.source_audit_id
+        assert source.rule_basis['policies'][groups[1]]['min_ram'] is None
+        assert new.rule_basis['policies'][groups[1]]['min_ram'] == 32
+    assert [w['wave'] for w in repeated.json()['workstations']] == [3, 2]
 
 
 def test_independent_thresholds_and_zero_weight(client, groups):
     set_policy(client, groups[0], minRam=16, maxGap=100)
     set_policy(client, groups[1], minRam=4, maxGap=100)
-    report = upload(client, groups, software="unlisted")
+    for group in groups:
+        assert add_rule(client, group, "native_ready").status_code == 200
+    report = upload(client, groups)
     assert [w["wave"] for w in report["workstations"]] == [2, 1]
     assert report["workstations"][0]["score"] == 30
 

@@ -14,6 +14,9 @@ class AuditSession(Base):
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     summary = Column(JSON, nullable=True)
+    rules_version = Column(Integer, nullable=False, server_default="1")
+    rule_basis = Column(JSON, nullable=True)
+    source_audit_id = Column(Integer, ForeignKey("audit_sessions.id", ondelete="SET NULL"), nullable=True)
 
     target_os = relationship("OperatingSystem", back_populates="sessions")
     department = relationship("Department", back_populates="sessions")

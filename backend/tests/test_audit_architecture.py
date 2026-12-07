@@ -68,10 +68,19 @@ def test_domain_longest_pattern_and_legacy_unknown_boundary():
         == 2
     )
     # Characterize known v1 limitations; v2 must explicitly replace this contract.
-    assert evaluate(replace(ITEM, installed_software=()), TARGET, POLICY, {}).wave == 1
+    assert evaluate(replace(ITEM, installed_software=()), TARGET, POLICY, {}, version=1).wave == 1
     catalog = {name: CatalogRule(False, None, None) for name in ("a", "b", "c", "d")}
     at_limit = replace(ITEM, installed_software=("a", "b", "c", "d", "unknown"))
-    assert evaluate(at_limit, TARGET, POLICY, catalog).wave == 1
+    assert evaluate(at_limit, TARGET, POLICY, catalog, version=1).wave == 1
+    assert evaluate(at_limit, TARGET, POLICY, catalog).wave == 2
+    assert evaluate(replace(ITEM, installed_software=()), TARGET, POLICY, {}).wave == 2
+
+
+@pytest.mark.parametrize("status", ["alternative_available", "web_alternative"])
+def test_catalog_replacement_requires_preparation(status):
+    result = evaluate(ITEM, TARGET, POLICY, {"known": CatalogRule(False, "Replacement", None, status)})
+    assert result.wave == 2
+    assert result.software_issues[0].alternative == "Replacement"
 
 
 @pytest.fixture

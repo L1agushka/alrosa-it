@@ -27,7 +27,7 @@ export default function WorkstationModal({ selected, onClose }) {
     <section ref={dialog} className="modal audit-details" role="dialog" aria-modal="true" aria-labelledby="station-title" tabIndex={-1} onClick={e=>e.stopPropagation()}>
       <header className="modal-header"><div><h2 id="station-title">{selected.id}</h2><p>{selected.department} · {selected.user}</p></div><button className="ghost-btn" onClick={onClose}>Закрыть</button></header>
       <div className="modal-status"><StatusBadge status={selected.status}/><strong>{selected.wave}</strong></div>
-      <p className="preview-note">Проверка по текущим правилам подразделения. Прогноз ML отображается отдельно и не изменяет этот статус.</p>
+      <p className="preview-note">Статус взят из сохранённой проверки подразделения.</p>
       <div className="details-grid">
         <div><span>Оперативная память</span><strong>{selected.ram ?? "—"} ГБ</strong></div>
         <div><span>Ядра процессора</span><strong>{selected.cores ?? "—"}</strong></div>
@@ -35,7 +35,7 @@ export default function WorkstationModal({ selected, onClose }) {
         <div><span>Текущая ОС</span><strong>{selected.os || "Не указана"}</strong></div>
       </div>
       <h3>Что мешает переходу</h3>
-      {blockers.length ? <ul className="station-blockers">{blockers.map((b,i)=><li key={i}><strong>{b.type || "Ограничение"}</strong><p>{b.text || String(b)}</p>{b.fix && <span>Рекомендация: {b.fix}</span>}</li>)}</ul> : <p className="preview-note">Блокирующих факторов по текущим правилам не найдено.</p>}
+      {blockers.length ? <ul className="station-blockers">{blockers.map((b,i)=><li key={i}><strong>{b.type || "Ограничение"}</strong><p>{b.text || String(b)}</p></li>)}</ul> : <p className="preview-note">В сохранённой проверке замечаний нет.</p>}
       <h3>Установленные программы · {software.length}</h3>
       {software.length ? <ul className="station-software">{software.map((name,i)=><li key={i}>{name}</li>)}</ul> : <p>Список программ не передан в реестре.</p>}
     </section>

@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from types import TracebackType
 
 from sqlalchemy import insert, select
@@ -59,7 +59,7 @@ class AuditRepository:
                 "target_os_not_found", f"Целевая ОС '{target_name}' не найдена."
             )
         catalog = {
-            name.lower(): CatalogRule(rule.is_blocker, rule.analog_name, rule.comment)
+            name.lower(): CatalogRule(rule.is_blocker, rule.analog_name, rule.comment, rule.status.value)
             for rule, name in self.db.execute(
                 select(CompatibilityRule, Software.name)
                 .join(Software, CompatibilityRule.software_id == Software.id)
@@ -134,12 +134,21 @@ class AuditRepository:
         context: AuditContext,
         results: Sequence[Evaluation],
         summary: AuditSessionSummary,
+        source_audit_id: int | None = None,
     ) -> AuditSession:
+        installed = {name.lower() for result in results for name in result.item.installed_software}
         audit = AuditSession(
             filename=filename,
             target_os_id=context.target.id,
             created_by=creator_id,
             summary=summary.model_dump(),
+            rules_version=2,
+            source_audit_id=source_audit_id,
+            rule_basis={
+                "target": asdict(context.target),
+                "policies": {name: asdict(policy) for name, policy in context.policies.items()},
+                "catalog": {name: asdict(rule) for name, rule in context.catalog.items() if name in installed},
+            },
         )
         self.db.add(audit)
         self.db.flush()
@@ -202,15 +211,12 @@ class AuditRepository:
                     for sw in sorted(known_ids)
                 )
                 for issue in result.software_issues:
-                    message = issue.name + (
-                        f" → {issue.alternative}" if issue.alternative else ""
-                    )
                     blockers.append(
                         {
                             "assessment_id": assessment_ids[ws_id],
                             "software_id": context.software_ids.get(issue.name.lower()),
                             "severity": BlockerSeverity.software,
-                            "message": message,
+                            "message": issue.description(),
                         }
                     )
             for table, values in (

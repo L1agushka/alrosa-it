@@ -1,28 +1,11 @@
 import { useMemo, useState } from "react";
 import { download, template } from "./engine";
 
-const tone = { "Готов": "ok", "Частично": "warn", "Не готов": "bad" };
-const order = { "Не готов": 0, "Частично": 1, "Готов": 2 };
-const sorts = { id: "По номеру", status: "Сначала проблемные", gap: "По доле ПО без аналога" };
+const tone = { "Готов": "ok", "Частично": "warn", "Не готов": "bad", "Нет оценки": "warn" };
+const order = { "Не готов": 0, "Частично": 1, "Нет оценки": 2, "Готов": 3 };
+const sorts = { id: "По номеру", status: "Сначала проблемные", issues: "По числу замечаний" };
 
-function Seg({ label, value, on, need }) {
-  const n = 8, fail = on < need;
-  return (
-    <div className={`seg-row ${fail ? "fail" : ""}`}>
-      <span>{label}</span>
-      <div className="segs">
-        {Array.from({ length: n }, (_, i) => (
-          <i key={i} className={`${i < on ? "on" : ""} ${i === need - 1 ? "req" : ""}`} />
-        ))}
-      </div>
-      <b>{value}</b>
-    </div>
-  );
-}
-
-function Card({ w, c, i, onPick }) {
-  const ticks = Math.min(w.programs, 24);
-  const good = Math.round((w.compatible / w.programs) * ticks);
+function Card({ w, i, onPick }) {
   return (
     <button className={`wcard ${tone[w.status]}`} style={{ "--i": i }} onClick={() => onPick(w)}>
       <div className="wc-top">
@@ -31,22 +14,18 @@ function Card({ w, c, i, onPick }) {
       </div>
       <div className="wc-user"><strong>{w.user}</strong><span>{w.department}</span></div>
       <div className="wc-body">
-        <Seg label="ОЗУ" value={`${w.ram} ГБ`} on={Math.min(8, w.ram / 4)} need={Math.min(8, (w.criteria || c).minRam / 4)} />
-        <Seg label="Ядра" value={w.cores} on={Math.min(8, w.cores)} need={Math.min(8, (w.criteria || c).minCores)} />
-        <div className="ticks-row">
-          <span>ПО <b>{w.compatible}/{w.programs}</b></span>
-          <div className="ticks">{Array.from({ length: ticks }, (_, k) => <i key={k} className={k < good ? "ok" : "miss"} />)}</div>
-        </div>
+        <span>ОЗУ <b>{w.ram} ГБ</b> · Ядра <b>{w.cores}</b></span>
+        <span>ПО в реестре <b>{w.programs}</b> · Замечаний <b>{w.blockers.length}</b></span>
       </div>
       <div className="wc-foot">
         <span className="wc-wave">{w.wave === "—" ? "Без волны" : w.wave}</span>
-        {w.blockers.map((b, index) => <em key={b.type + index}>{b.type}</em>)}
+        {[...new Set(w.blockers.map(b => b.type))].map(type => <em key={type}>{type}</em>)}
       </div>
     </button>
   );
 }
 
-export default function Workstations({ rows, c, onPick, onUpload, error, canEdit, initialDepartment = '' }) {
+export default function Workstations({ rows, onPick, onUpload, error, canEdit, initialDepartment = '' }) {
   const [q, setQ] = useState("");
   const [st, setSt] = useState("");
   const [dept, setDept] = useState(initialDepartment);
@@ -58,7 +37,8 @@ export default function Workstations({ rows, c, onPick, onUpload, error, canEdit
     const t = q.toLowerCase();
     const f = rows.filter((r) => (!st || r.status === st) && (!dept || r.department === dept) && [r.id, r.user, r.department].some((x) => x.toLowerCase().includes(t)));
     if (sort === "status") f.sort((a, b) => order[a.status] - order[b.status] || a.id.localeCompare(b.id));
-    if (sort === "gap") f.sort((a, b) => b.gap - a.gap);
+    if (sort === "issues") f.sort((a, b) => b.blockers.length - a.blockers.length);
+    if (sort === "id") f.sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true}));
     return f;
   }, [rows, q, st, dept, sort]);
 
@@ -90,11 +70,11 @@ export default function Workstations({ rows, c, onPick, onUpload, error, canEdit
       </div>
 
       {error && <div className="error">{error}. Скачайте шаблон и сверьте названия колонок.</div>}
-      <div className="ws-count">Найдено <strong>{list.length}</strong> из {rows.length}<span className="ws-legend"><i className="req" />отметка = минимум по критериям</span></div>
+      <div className="ws-count">Найдено <strong>{list.length}</strong> из {rows.length}</div>
 
       {list.length ? (
         <div className="ws-grid">
-          {list.slice(0, limit).map((w, i) => <Card key={w.id} w={w} c={c} i={i % 24} onPick={onPick} />)}
+          {list.slice(0, limit).map((w, i) => <Card key={w.id} w={w} i={i % 24} onPick={onPick} />)}
         </div>
       ) : (
         <div className="ws-empty"><strong>{rows.length ? "Рабочие места не найдены" : "Реестр ещё не загружен"}</strong><span>{rows.length ? "Измените запрос или сбросьте фильтры." : "Скачайте шаблон, заполните его и загрузите CSV или XLSX."}</span><button className="ghost-btn" onClick={reset}>Сбросить фильтры</button></div>

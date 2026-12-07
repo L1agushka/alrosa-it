@@ -79,7 +79,7 @@ def upload_projection(result: Evaluation) -> WorkstationUploadResult:
         hardware_issues=list(result.hardware_issues),
         installed_software=list(item.installed_software),
         blocking_software=[
-            f"{issue.name} → {issue.alternative or 'нет аналога'}"
+            issue.description()
             for issue in result.software_issues
         ],
     )
@@ -94,7 +94,7 @@ class AuditService:
         with self.uow:
             return self.stage_import(command, items)
 
-    def stage_import(self, command: ImportAudit, items: tuple[InventoryItem, ...]) -> AuditUploadResponse:
+    def stage_import(self, command: ImportAudit, items: tuple[InventoryItem, ...], *, source_audit_id: int | None = None) -> AuditUploadResponse:
         """Stage inside a caller-owned transaction when composing use cases."""
         context = self.uow.audits.load_context(
             command.target_os, {item.department for item in items}
@@ -119,7 +119,7 @@ class AuditService:
             },
         )
         audit = self.uow.audits.save(
-            command.filename, command.creator_id, context, results, summary
+            command.filename, command.creator_id, context, results, summary, source_audit_id
         )
         # Validate and detach before commit: projection failures must roll back.
         response = AuditUploadResponse(
@@ -132,6 +132,18 @@ class AuditService:
             workstations=[upload_projection(r) for r in results],
         )
         return response
+
+    def recheck(self, audit_id: int, creator_id: int, *, admin: bool, target_os: str | None) -> AuditUploadResponse:
+        with self.uow:
+            source = self.get(audit_id, None if admin else creator_id)
+            if not source.workstations:
+                raise AuditError("empty_inventory", "В исходном реестре нет рабочих мест", 422)
+            items = tuple(InventoryItem(
+                row.workstation_ext_id, row.department or "Общий", row.ram_gb, row.cpu_cores,
+                row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os,
+            ) for row in source.workstations)
+            command = ImportAudit(b"", source.filename, target_os or source.target_os_name, creator_id)
+            return self.stage_import(command, items, source_audit_id=source.id)
 
     def latest(self, owner_id: int | None = None) -> AuditSessionRead | None:
         return self.uow.audits.read(owner_id=owner_id)

@@ -68,6 +68,7 @@ class CatalogRule:
     is_blocker: bool
     analog_name: str | None
     comment: str | None
+    status: str = "native_ready"
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +76,9 @@ class SoftwareIssue:
     name: str
     alternative: str | None
     comment: str | None
+
+    def description(self) -> str:
+        return " · ".join(part for part in (self.name, self.comment, f"Вариант: {self.alternative}" if self.alternative else "") if part)[:500]
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,8 +96,10 @@ def evaluate(
     target: TargetOS,
     policy: GroupPolicy,
     catalog: Mapping[str, CatalogRule],
+    *,
+    version: Literal[1, 2] = 2,
 ) -> Evaluation:
-    """Retain v1 precedence, zero-weight blockers and longest local pattern."""
+    """Score with local rule precedence. V2 requires evidence before wave one."""
     score = 0
     critical = needs_action = False
     hardware: list[str] = []
@@ -134,15 +140,22 @@ def evaluate(
             score += local.weight
             critical |= local.status == "blocker"
             needs_action = True
-            software.append(SoftwareIssue(name, local.alternative, local.note))
+            note = local.note or ("Несовместимо по правилу группы" if local.status == "blocker" else "Требуется действие по правилу группы")
+            software.append(SoftwareIssue(name, local.alternative, note))
         else:
             rule = catalog.get(name.lower())
             if rule is None:
                 unknown += 1
-            elif rule.is_blocker:
+                if version == 2:
+                    software.append(SoftwareIssue(name, None, "Уточнить совместимость"))
+            elif rule.is_blocker or (version == 2 and rule.status == "blocker"):
                 critical = True
                 score += policy.weights.blocker_software
-                software.append(SoftwareIssue(name, rule.analog_name, rule.comment))
+                software.append(SoftwareIssue(name, rule.analog_name, rule.comment or "Несовместимо с целевой ОС"))
+            elif version == 2 and rule.status != "native_ready":
+                needs_action = True
+                action = "Проверить веб-версию в рабочих сценариях" if rule.status == "web_alternative" else "Проверить и подготовить замену"
+                software.append(SoftwareIssue(name, rule.analog_name, action))
 
     gap = (
         int(unknown / len(item.installed_software) * 100 + 0.5)
@@ -153,7 +166,13 @@ def evaluate(
         score += policy.weights.unknown_software
         critical |= policy.weights.unknown_software >= 50
         needs_action = True
-        hardware.append(f"ПО требует проверки: {unknown} программ ({gap}%)")
+        if version == 1:
+            hardware.append(f"ПО требует проверки: {unknown} программ ({gap}%)")
+    if version == 2:
+        needs_action |= bool(unknown)
+        if not item.installed_software:
+            needs_action = True
+            software.append(SoftwareIssue("Список ПО отсутствует", None, "Добавить программы и повторить проверку"))
 
     status: Status = (
         "blocked" if critical else "upgrade_required" if needs_action else "ready"

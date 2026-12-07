@@ -6,7 +6,7 @@ import RulesAndNLPTab from "./RulesAndNLPTab";
 import WorkstationModal from "./WorkstationModal";
 import SoftwareCatalog from "./SoftwareCatalog";
 import AdminPanel from "./AdminPanel"; // 🆕 Импорт панели администратора
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 import "./Design.css";
 import { Count, Panel } from "./ui";
@@ -15,7 +15,7 @@ import Workstations from "./Workstations";
 import Welcome from "./Welcome";
 import MLAnalytics from "./MLAnalytics";
 import LoginScreen from "./LoginScreen.jsx";
-import { defaultCriteria, download, evaluate } from "./engine";
+import { defaultCriteria, download } from "./engine";
 import { apiFetch } from "./api.js";
 
 const navigation = [
@@ -143,15 +143,11 @@ function Criteria({ c, set, osProfiles = [], targetOs, setTargetOs, canEdit, onS
 const mapServerWorkstations = (workstations) => {
     return (workstations || []).map((ws) => {
         const assess = ws.assessment || {};
-        const hwIssues = assess.hardware_issues || ws.hardware_issues || [];
-
-        const swBlockersRaw = assess.blockers || ws.blocking_software || [];
-        const swBlockers = swBlockersRaw.map((s) =>
-            typeof s === "object"
-                ? (s.software_name || s.name || s.message || s.reason || "Несовместимое ПО")
-                : s
-        );
-
+        const status = {ready: "Готов", upgrade_required: "Частично", blocked: "Не готов"}[assess.status] || "Нет оценки";
+        const blockers = (assess.hardware_issues || []).map(text => ({type: "Оборудование", text, fix: "Проверить требования к оборудованию"}));
+        for (const issue of assess.blockers || []) {
+            blockers.push({type: issue.severity === "software" ? "ПО" : "Ограничение", text: issue.message, fix: "Разобрать причины в карточках рабочих мест"});
+        }
         const installed = Array.isArray(ws.installed_software)
             ? ws.installed_software
             : [];
@@ -164,16 +160,16 @@ const mapServerWorkstations = (workstations) => {
                 typeof ws.department === "object"
                     ? (ws.department?.name || "—")
                     : (ws.department || "—"),
-            os: ws.current_os || "Windows",
+            os: ws.current_os || "",
             ram: Number(ws.ram_gb) || 0,
             cores: Number(ws.cpu_cores) || 0,
             disk: Number(ws.disk_gb) || 0,
-            programs: installed.length || 4,
-            compatible: Math.max(0, (installed.length || 4) - swBlockers.length),
-            blockingSoftware: swBlockers,
-            installed: installed, // массив имён установленного ПО
-            _hwIssues: hwIssues,
-            _serverAssessment: assess,
+            programs: installed.length,
+            installed,
+            status,
+            wave: assess.wave ? `Волна ${assess.wave}` : "—",
+            score: assess.score ?? null,
+            blockers,
         };
     });
 };
@@ -189,6 +185,8 @@ function App() {
     const [fleet, setFleet] = useState([]);
     const [auditSessions, setAuditSessions] = useState([]);
     const [currentSessionId, setCurrentSessionId] = useState(null);
+    const [activeAudit, setActiveAudit] = useState(null);
+    const [rechecking, setRechecking] = useState(false);
 
     // Стейт для кастомных правил
     const [policies, setPolicies] = useState([]);
@@ -247,6 +245,7 @@ function App() {
                     setFleet(mapServerWorkstations(latest.workstations));
                 }
                 if (latest?.id) setCurrentSessionId(latest.id);
+                if (latest?.id) setActiveAudit({id: latest.id, target: latest.target_os_name, version: latest.rules_version, source: latest.source_audit_id, summary: latest.summary});
             })
             .catch(() => setError("Не удалось загрузить сохранённый аудит. Обновите страницу или загрузите реестр повторно."))
             .finally(() => setDataLoading(false));
@@ -314,34 +313,22 @@ function App() {
             {policyMessage && <p role="status">{policyMessage}</p>}
         </div>
     );
-    const rows = useMemo(() => fleet.map(w => {
-        const policy = policies.find(p => p.group_name === w.department);
-        const settings = policy?.settings || defaultCriteria;
-        const os = osProfiles.find(p => p.name === targetOs);
-        const config = w.department === group ? c : {
-            ...defaultCriteria, ...settings,
-            minRam: Math.max(os?.min_ram_gb || 0, settings.minRam ?? os?.min_ram_gb ?? 4),
-            minCores: Math.max(os?.min_cpu_cores || 0, settings.minCores ?? os?.min_cpu_cores ?? 2),
-            minDisk: Math.max(os?.min_disk_gb || 0, settings.minDisk ?? os?.min_disk_gb ?? 30),
-        };
-        return evaluate(w, {...config,
-            minRam:Math.max(os?.min_ram_gb || 0, config.minRam),
-            minCores:Math.max(os?.min_cpu_cores || 0, config.minCores),
-            minDisk:Math.max(os?.min_disk_gb || 0, config.minDisk),
-        }, policy?.rules || [], rawCompat.filter(r => r.target_os_name === targetOs));
-    }), [fleet, c, policies, group, rawCompat, targetOs, osProfiles]);
+    const rows = fleet;
 
     const n = (s) => rows.filter((r) => r.status === s).length;
     const ready = n("Готов");
 
     const blockers = useMemo(() => {
         const m = {};
-        rows.forEach((r) =>
+        rows.forEach((r) => {
+            const counted = new Set();
             r.blockers.forEach((b) => {
+                if (counted.has(b.type)) return;
+                counted.add(b.type);
                 m[b.type] = m[b.type] || { count: 0, fix: b.fix };
                 m[b.type].count++;
-            })
-        );
+            });
+        });
         return Object.entries(m).sort((a, b) => b[1].count - a[1].count);
     }, [rows]);
 
@@ -349,6 +336,43 @@ function App() {
         w,
         rows.filter((r) => r.wave === w),
     ]);
+
+    const openAudit = async id => {
+        const response = await apiFetch(`/api/v1/audit/history/${id}`);
+        if (!response.ok) throw new Error("Не удалось открыть сохранённую проверку");
+        const audit = await response.json();
+        setFleet(mapServerWorkstations(audit.workstations));
+        setCurrentSessionId(audit.id);
+        setActiveAudit({id: audit.id, target: audit.target_os_name, version: audit.rules_version, source: audit.source_audit_id, summary: audit.summary});
+        setSelected(null);
+    };
+
+    const refreshAuditHistory = async () => {
+        const history = await apiFetch("/api/v1/audit/history");
+        if (history.ok) setAuditSessions(await history.json());
+    };
+
+    const selectAudit = async id => {
+        setDataLoading(true); setError("");
+        try { await openAudit(id); }
+        catch (failure) { setError(failure.message); }
+        finally { setDataLoading(false); }
+    };
+
+    const recheckAudit = async () => {
+        if (!activeAudit || rechecking || uploading) return;
+        setRechecking(true); setError("");
+        try {
+            const response = await apiFetch(`/api/v1/audit/history/${activeAudit.id}/recheck`, {
+                method: "POST", headers: {"Content-Type":"application/json"}, body: "{}",
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || "Не удалось повторить проверку");
+            await openAudit(data.id);
+            await refreshAuditHistory();
+        } catch (failure) { setError(failure.message); }
+        finally { setRechecking(false); }
+    };
 
     /* ─────────── загрузка аудита ─────────── */
     const upload = async (e) => {
@@ -373,19 +397,11 @@ function App() {
             }
 
             const data = await res.json();
-            setFleet(mapServerWorkstations(data.workstations));
-            setCurrentSessionId(data.id);
             uploadedId = data.id;
+            await openAudit(data.id);
             setScanKey((k) => k + 1);
 
-            apiFetch("/api/v1/audit/history")
-                .then((r) => (r.ok ? r.json() : []))
-                .then((s) => {
-                    if (s && s.length) {
-                        setAuditSessions(s);
-
-                    }
-                });
+            await refreshAuditHistory();
         } catch (err) {
             setError(err.message);
         }
@@ -403,7 +419,7 @@ function App() {
             });
             if (!res.ok) throw new Error("Политика не сохранена: проверьте права и значения");
             await loadPolicies();
-            setPolicyMessage("Политика группы сохранена. Для нового исторического снимка загрузите аудит повторно.");
+            setPolicyMessage("Политика группы сохранена. Чтобы применить её к реестру, повторите проверку в обзоре.");
         } catch(e) { setError(e.message); }
     };
 
@@ -411,15 +427,15 @@ function App() {
     const exportReport = () =>
         download(
             "otchet-migracii.csv",
-            "id;user;department;status;wave;blockers\n" +
+            "audit_id;rules_version;target_os;id;user;department;status;wave;blockers\n" +
             rows
                 .map((r) =>
                     [
-                        r.id, r.user, r.department, r.status, r.wave,
+                        activeAudit?.id, activeAudit?.version, activeAudit?.target, r.id, r.user, r.department, r.status, r.wave,
                         r.blockers.map((b) => b.text).join(" | "),
                     ].map(value => {
                         let text = String(value ?? "");
-                        if (/^[=+@-]/.test(text)) text = "'" + text;
+                        if (/^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
                         return '"' + text.replaceAll('"', '""') + '"';
                     }).join(";")
                 )
@@ -493,7 +509,7 @@ function App() {
                         onClick={() => {
                             localStorage.removeItem("alrosa_token");
                             setToken(null);
-                            setMe(null); setFleet([]); setCurrentSessionId(null); setEntered(false);
+                            setMe(null); setFleet([]); setCurrentSessionId(null); setActiveAudit(null); setAuditSessions([]); setEntered(false);
                             clearClarificationDrafts();
                         }}
                     >
@@ -512,14 +528,13 @@ function App() {
 
                 <div className="page" key={page}>
                     {error && <div className="error" role="alert">{error}</div>}
-                    {page === "assistant" && me && <Assistant owner={me?.id || "current"} fleet={fleet} onAuditChanged={async id => { const response = await apiFetch(`/api/v1/audit/history/${id}`); if (response.ok) { const audit = await response.json(); setFleet(mapServerWorkstations(audit.workstations)); setCurrentSessionId(id); const history = await apiFetch("/api/v1/audit/history"); if(history.ok) setAuditSessions(await history.json()); } }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={upload} uploading={uploading} canEdit={canEdit} onManual={() => setPage("dashboard")}/>}
-                    {page === "dashboard" && <Overview rows={rows} blockers={blockers} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={name => { setDepartmentFocus(name); setPage("workstations"); }}/>}
+                    {page === "assistant" && me && <Assistant owner={me.id} fleet={fleet} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={upload} uploading={uploading} canEdit={canEdit}/>}
+                    {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={name => { setDepartmentFocus(name); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (
                         <Workstations
                             initialDepartment={departmentFocus}
                             rows={rows}
-                            c={c}
                             onPick={setSelected}
                             onUpload={upload}
                             error={error}
@@ -592,10 +607,10 @@ function App() {
                         <>
                             <Panel
                                 title="Итоги и рекомендации"
-                                hint="Отчёт строится по текущим критериям"
+                                hint={activeAudit ? `Сохранённая проверка №${activeAudit.id} · ${activeAudit.target}` : "Загрузите реестр, чтобы сформировать отчёт"}
                                 action={
                                     <div className="tools">
-                                        <button className="ghost-btn" onClick={exportReport}>
+                                        <button className="ghost-btn" disabled={!activeAudit} onClick={exportReport}>
                                             Скачать CSV
                                         </button>
                                         <button
@@ -625,7 +640,7 @@ function App() {
                                 <ol className="recs">
                                     <li>
                                         <strong>Волна 1 ({waves[0][1].length} мест).</strong>{" "}
-                                        Первая очередь перехода: оборудование и ПО соответствуют текущим правилам.
+                                        По сохранённой проверке эти места входят в первую очередь. Подтвердите рабочие сценарии перед переходом.
                                     </li>
                                     {blockers.map(([t, v]) => (
                                         <li key={t}>
@@ -642,7 +657,7 @@ function App() {
                     )}
 
                     {page === "builder" && <Builder criteria={c} />}
-                    {page === "ml" && <MLAnalytics fleet={fleet} onPick={setSelected} />}
+                    {page === "ml" && <MLAnalytics fleet={fleet} sessionId={currentSessionId} onPick={setSelected} />}
 
                     {page === "nlp-rules" && (
                         <div>{groupSelector}<RulesAndNLPTab key={group}
