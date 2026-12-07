@@ -3,6 +3,7 @@
 Отдельный слой — чтобы scoring.py не знал, откуда пришли данные.
 """
 import io
+from zipfile import ZipFile, BadZipFile
 from typing import List
 
 import pandas as pd
@@ -39,9 +40,17 @@ def parse_audit_file(file_bytes: bytes, filename: str) -> pd.DataFrame:
                 sep=None,
                 engine="python",
                 encoding="utf-8-sig",
+                dtype={"workstation_id": str},
             )
         elif lower.endswith(".xlsx"):
-            df = pd.read_excel(io.BytesIO(file_bytes))
+            # Compressed upload limits alone do not bound XLSX expansion.
+            try:
+                with ZipFile(io.BytesIO(file_bytes)) as archive:
+                    if sum(info.file_size for info in archive.infolist()) > 64 * 1024 * 1024:
+                        raise ParserError("Распакованный XLSX превышает лимит 64 МиБ.")
+            except BadZipFile as exc:
+                raise ParserError("Файл XLSX повреждён.") from exc
+            df = pd.read_excel(io.BytesIO(file_bytes), dtype={"workstation_id": str})
         else:
             raise ParserError(
                 "Неподдерживаемый формат файла. Допустимы CSV и Excel (.xlsx)."

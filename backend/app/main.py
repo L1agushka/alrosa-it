@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .core.config import settings
+from .core.errors import install_error_handlers
 from .core.database import engine, SessionLocal
 from .seed import seed_database
 from .api.v1.router import api_router
@@ -35,6 +36,8 @@ app = FastAPI(
     description="Сервис аудита готовности АРМ к миграции на отечественное ПО",
     lifespan=lifespan,
 )
+
+install_error_handlers(app)
 
 app.add_middleware(
     CORSMiddleware,

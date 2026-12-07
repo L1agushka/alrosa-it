@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from ..models.enums import AssessmentStatus, BlockerSeverity
 from .common import ORMModel
+from ..domain.audit import Status
 
 
 # ─────────────── AssessmentBlocker ───────────────
@@ -62,9 +63,22 @@ class AuditSessionRead(AuditSessionListItem):
     workstations: list[WorkstationRead] = Field(default_factory=list)
 
 
+class WorkstationUploadResult(BaseModel):
+    workstation_id: str
+    department: str
+    user_fullname: str | None = None
+    status: Status
+    wave: int = Field(ge=1, le=3)
+    score: float
+    hardware_issues: list[str]
+    installed_software: list[str]
+    blocking_software: list[str]
+
+
 class AuditUploadResponse(BaseModel):
-    workstations: list[dict] = Field(default_factory=list)
+    workstations: list[WorkstationUploadResult] = Field(default_factory=list)
     id: int
+    session_id: int | None = None
     filename: str
     target_os: str
     created_at: datetime

@@ -1,0 +1,142 @@
+"""Audit use cases: orchestration and transaction boundary, without SQL or HTTP."""
+
+from dataclasses import dataclass
+
+from ..domain.audit import Evaluation, InventoryItem, evaluate
+from ..domain.errors import AuditError
+from ..repositories.audit import AuditUnitOfWork
+from ..schemas.audit import (
+    AuditSessionListItem,
+    AuditSessionRead,
+    AuditSessionSummary,
+    AuditUploadResponse,
+    WorkstationUploadResult,
+)
+from .parser import ParserError, parse_audit_file
+
+MAX_FILE_BYTES = 10 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class ImportAudit:
+    contents: bytes
+    filename: str
+    target_os: str
+    creator_id: int | None
+
+
+def parse_inventory(command: ImportAudit) -> tuple[InventoryItem, ...]:
+    if len(command.contents) > MAX_FILE_BYTES:
+        raise AuditError("file_too_large", "Лимит файла аудита: 10 МиБ", 413)
+    if not command.filename or len(command.filename) > 255:
+        raise AuditError(
+            "invalid_filename", "Имя файла должно содержать 1–255 символов"
+        )
+    try:
+        frame = parse_audit_file(command.contents, command.filename)
+    except ParserError as exc:
+        raise AuditError("invalid_inventory", str(exc)) from exc
+    for column, limit in (("user_fullname", 255), ("current_os", 100)):
+        frame[column] = (
+            frame[column].fillna("").astype(str).str.strip() if column in frame else ""
+        )
+        invalid = frame[column].str.len() > limit
+        if invalid.any():
+            line = int(invalid.to_numpy().nonzero()[0][0]) + 2
+            raise AuditError(
+                "invalid_inventory",
+                f"{column}: не больше {limit} символов (строка {line})",
+            )
+    frame["installed_software"] = frame["installed_software"].fillna("").astype(str)
+    return tuple(
+        InventoryItem(
+            workstation_id=str(row.workstation_id),
+            department=str(row.department),
+            ram_gb=int(row.ram_gb),
+            cpu_cores=int(row.cpu_cores),
+            disk_gb=int(row.disk_gb),
+            installed_software=tuple(
+                dict.fromkeys(
+                    s.strip() for s in row.installed_software.split(";") if s.strip()
+                )
+            ),
+            user_fullname=row.user_fullname or None,
+            current_os=row.current_os or None,
+        )
+        for row in frame.itertuples(index=False)
+    )
+
+
+def upload_projection(result: Evaluation) -> WorkstationUploadResult:
+    item = result.item
+    return WorkstationUploadResult(
+        workstation_id=item.workstation_id,
+        department=item.department,
+        user_fullname=item.user_fullname,
+        status=result.status,
+        wave=result.wave,
+        score=result.score,
+        hardware_issues=list(result.hardware_issues),
+        installed_software=list(item.installed_software),
+        blocking_software=[
+            f"{issue.name} → {issue.alternative or 'нет аналога'}"
+            for issue in result.software_issues
+        ],
+    )
+
+
+class AuditService:
+    def __init__(self, uow: AuditUnitOfWork):
+        self.uow = uow
+
+    def import_audit(self, command: ImportAudit) -> AuditUploadResponse:
+        items = parse_inventory(command)
+        with self.uow as work:
+            context = work.audits.load_context(
+                command.target_os, {item.department for item in items}
+            )
+            results = tuple(
+                evaluate(
+                    item,
+                    context.target,
+                    context.policies[item.department],
+                    context.catalog,
+                )
+                for item in items
+            )
+            summary = AuditSessionSummary(
+                total=len(results),
+                ready=sum(r.status == "ready" for r in results),
+                upgrade_required=sum(r.status == "upgrade_required" for r in results),
+                blocked=sum(r.status == "blocked" for r in results),
+                waves={
+                    f"wave_{wave}": sum(r.wave == wave for r in results)
+                    for wave in (1, 2, 3)
+                },
+            )
+            audit = work.audits.save(
+                command.filename, command.creator_id, context, results, summary
+            )
+            # Validate and detach before commit: projection failures must roll back.
+            response = AuditUploadResponse(
+                id=audit.id,
+                session_id=audit.id,
+                filename=audit.filename,
+                target_os=context.target.name,
+                created_at=audit.created_at,
+                summary=summary,
+                workstations=[upload_projection(r) for r in results],
+            )
+        return response
+
+    def latest(self) -> AuditSessionRead | None:
+        return self.uow.audits.read()
+
+    def history(self) -> list[AuditSessionListItem]:
+        return self.uow.audits.history()
+
+    def get(self, session_id: int) -> AuditSessionRead:
+        result = self.uow.audits.read(session_id)
+        if result is None:
+            raise AuditError("audit_not_found", "Сессия аудита не найдена", 404)
+        return result
