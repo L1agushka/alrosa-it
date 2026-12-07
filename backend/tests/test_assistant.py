@@ -113,6 +113,27 @@ def test_conditions_versions_are_saved_and_used_by_offline_dialogue(assistant, m
     assert not calls
 
 
+def test_clarifications_only_map_saved_questions_and_keep_plan_unsaved(assistant, monkeypatch):
+    client, chat_id, calls = assistant
+    monkeypatch.setattr(settings, 'assistant_local_model_enabled', False)
+    first = send(client, chat_id, 'Составь план перехода').json()
+    path = f'/api/v1/assistant/conversations/{chat_id}'
+    command = {
+        'request_id': str(uuid4()), 'message': 'Ответы',
+        'clarification': {'turn_id': first['id'], 'answers': {'software': 'Проверить DemoCAD', 'peripherals': 'Пока не знаю'}},
+    }
+    result = client.post(path + '/turns', json=command)
+    assert result.status_code == 200, result.text
+    assert result.json()['condition_suggestions'] == {'software': 'Проверить DemoCAD'}
+    assert 'Какие программы' in result.json()['prompt']
+    assert client.get(path + '/conditions').json()['versions'] == []
+    assert client.get(path).json()['turns'][-1]['condition_suggestions'] == {'software': 'Проверить DemoCAD'}
+    command['clarification']['answers'] = {'target': 'Программа не спрашивалась'}
+    assert client.post(path + '/turns', json=command).status_code == 422
+    command['cloud_task'] = 'plan'
+    assert client.post(path + '/turns', json=command).status_code == 422 and not calls
+
+
 def test_materials_are_versioned_and_offline_answers_keep_original_excerpt(assistant, monkeypatch):
     client, chat_id, calls = assistant
     path = f'/api/v1/assistant/conversations/{chat_id}/materials'

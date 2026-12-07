@@ -1,4 +1,5 @@
 import { clearClarificationDrafts } from "./assistant/clarificationDraft";
+import { clearPlanDrafts } from "./assistant/planDraft";
 import Assistant from "./assistant/Assistant";
 import Overview from "./Overview";
 import Icon from "./Icon";
@@ -515,6 +516,7 @@ function App() {
                             setToken(null);
                             setMe(null); setFleet([]); setCurrentSessionId(null); setActiveAudit(null); setAuditSessions([]); setEntered(false);
                             clearClarificationDrafts();
+                            clearPlanDrafts();
                         }}
                     >
                         Выйти
@@ -532,7 +534,7 @@ function App() {
 
                 <div className="page" key={page}>
                     {error && <div className="error" role="alert">{error}</div>}
-                    {page === "assistant" && me && <Assistant owner={me.id} fleet={fleet} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
+                    {page === "assistant" && me && <Assistant owner={me.id} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
                     {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={department => { setStationFilter({department}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (

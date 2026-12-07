@@ -28,14 +28,16 @@ function Questions({ questions, owner, chat, revision, onSend, busy }) {
   const [formError, setFormError] = useState('');
   const submit = async event => {
     event.preventDefault();
-    const replies = questions.map(q => {
+    const entries = questions.flatMap(q => {
       const path = '/' + q.id;
-      const reply = [draft.selected[path]?.join(', '), draft.freeText[path]?.trim(), draft.unknowns[path] ? 'Пока не знаю — оставь условие неизвестным' : ''].filter(Boolean).join('. ');
-      return reply ? `${q.text}\n${reply}` : '';
-    }).filter(Boolean).join('\n\n');
-    const text = replies ? `Ответы на уточнения:\n\n${replies}` : '';
+      const reply = draft.unknowns[path] ? 'Пока не знаю' : [draft.selected[path]?.join(', '), draft.freeText[path]?.trim()].filter(Boolean).join('. ');
+      return reply ? [[q,reply]] : [];
+    });
+    if (entries.some(([,reply])=>reply.length>1500)) {setFormError('Для одного ответа доступно до 1500 символов.');return;}
+    const text = entries.length ? `Ответы на уточнения:\n\n${entries.map(([question,reply])=>`${question.text}\n${reply}`).join('\n\n')}` : '';
     if (text.length > 6000) { setFormError('Ответы слишком длинные. Сократите свободные поля и отправьте форму ещё раз.'); return; }
-    if (text && await onSend(text)) removeDraft(key);
+    const answers = Object.fromEntries(entries.map(([question,reply])=>[question.id,reply]));
+    if (text && await onSend(text,{turn_id:revision,answers})) removeDraft(key);
   };
   return <form className="clarifications" onSubmit={submit}>
     <p className="muted">Можно выбрать несколько вариантов или ответить своими словами.</p>
@@ -52,7 +54,7 @@ function Questions({ questions, owner, chat, revision, onSend, busy }) {
   </form>;
 }
 
-export default function Assistant({ owner, fleet = [], onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading }) {
+export default function Assistant({ owner, onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading }) {
   const [status, setStatus] = useState(null);
   const [chats, setChats] = useState([]);
   const [active, setActive] = useState(null);
@@ -63,11 +65,14 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   const [error, setError] = useState('');
   const [revision, setRevision] = useState('');
   const [mobileView, setMobileView] = useState('dialogue');
-  const [attachAudit, setAttachAudit] = useState(false);
+  const [draftAuditId, setDraftAuditId] = useState(null);
+  const [auditToAttach, setAuditToAttach] = useState('');
+  const [attaching, setAttaching] = useState(false);
   const [context, setContext] = useState(null);
   const [register, setRegister] = useState({audit_id:null,rows:[]});
   const [sideView, setSideView] = useState('inventory');
   const [planView, setPlanView] = useState('steps');
+  const [transferTurn, setTransferTurn] = useState(null);
   const [dragging, setDragging] = useState(false);
   const abort = useRef(null);
   const bottom = useRef(null);
@@ -78,6 +83,8 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   const diagrams = turns.filter(turn => turn.response?.diagram);
   const selectedRevision = diagrams.find(turn => turn.id === revision) || diagrams.at(-1);
   const latestAnswer = turns.findLast(turn => turn.response);
+  const attachedAudit = active ? selectedChat?.audit_session_id ?? null : draftAuditId;
+  const transfer = transferTurn?.base_audit_id === attachedAudit && turns.some(turn=>turn.id===transferTurn.id) ? transferTurn.condition_suggestions : null;
   const hasSide = Boolean(active || selectedRevision || register.rows.length);
   const storageKey = `alrosa-conversation:${owner}`;
 
@@ -91,8 +98,8 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
       void loadRegister(id).catch(failure => setError(failure.message));
       setChats(old => old.map(chat => chat.id === id ? data.conversation : chat));
       sessionStorage.setItem(storageKey, id); setRevision('');
-    } catch (failure) { setError(failure.message); }
-    finally { setLoading(false); }
+    } catch (failure) { if(activeRef.current === id) setError(failure.message); }
+    finally { if(activeRef.current === id) setLoading(false); }
   };
 
   useEffect(() => {
@@ -108,28 +115,45 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   }, [owner]);
 
   useEffect(() => {
-    if (!active) setRegister({audit_id:attachAudit ? currentSessionId : null, rows:attachAudit ? fleet.map(row => ({workstation_id:row.id,department:row.department,user_fullname:row.user,current_os:row.os,ram_gb:row.ram,cpu_cores:row.cores,disk_gb:row.disk,installed_software:row.installed || []})) : []});
-  }, [fleet, currentSessionId, active, attachAudit]);
+    if (active) return;
+    if (!draftAuditId) {setRegister({audit_id:null,rows:[]});return;}
+    const controller = new AbortController();
+    apiFetch(`/api/v1/audit/history/${draftAuditId}`,{signal:controller.signal}).then(async response=>{
+      if(!response.ok)throw new Error('Не удалось открыть выбранную проверку');
+      const audit=await response.json();
+      if(!controller.signal.aborted)setRegister({audit_id:audit.id,rows:audit.workstations.map(row=>({...row,workstation_id:row.workstation_ext_id,installed_software:row.installed_software || []}))});
+    }).catch(failure=>{if(!controller.signal.aborted)setError(failure.message);});
+    return ()=>controller.abort();
+  }, [active, draftAuditId]);
+
+  const connectAudit = async (auditId, existingChatId = active) => {
+    setError(''); setAttaching(true);
+    try {
+      if (existingChatId) {
+        await request(`/conversations/${existingChatId}/audit`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_base_audit_id:auditId})});
+        await open(existingChatId);
+      } else {setRegister({audit_id:null,rows:[]});setDraftAuditId(auditId);}
+      setAuditToAttach('');
+    } catch(failure) {setError(failure.message);}
+    finally {setAttaching(false);}
+  };
 
   const handleUpload = async file => {
-    if (!file || busy || uploading || !canEdit) return;
+    if (!file || busy || uploading || attaching || !canEdit) return;
     if (!/\.(csv|xlsx)$/i.test(file.name)) { setError('Выберите один реестр в формате CSV или XLSX.'); return; }
     const auditId = await onUpload(file);
     if (!auditId) return;
-    setAttachAudit(true); setSideView('inventory');
-    if (active) {
-      try { await request(`/conversations/${active}/audit`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_base_audit_id:auditId})}); await open(active); }
-      catch(failure) { setError(failure.message); }
-    }
+    setSideView('inventory');
+    await connectAudit(auditId);
   };
   useEffect(() => registerFileDrop(workspace.current, {
     onActive: setDragging,
-    isAvailable: () => canEdit && !busy && !uploading,
+    isAvailable: () => canEdit && !busy && !uploading && !attaching,
     onFiles: files => {
       if (files.length !== 1) { setError('Перетащите один реестр CSV или XLSX.'); return; }
       void handleUpload(files[0]);
     },
-  }), [canEdit, busy, uploading, active, onUpload]);
+  }), [canEdit, busy, uploading, attaching, active, onUpload]);
   const applied = async id => { await onAuditChanged(id); await open(active); setSideView('inventory'); };
 
   useEffect(() => {
@@ -149,27 +173,28 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   }, [active, busy, turns]);
 
   const fresh = () => {
-    if (busy) return;
+    if (busy || attaching) return;
     activeRef.current = null; setActive(null); setTurns([]); setContext(null); setError('');
     setRevision(''); setSideView('inventory'); setMobileView('dialogue'); sessionStorage.removeItem(storageKey);
-    setAttachAudit(false); composer.current?.focus();
+    setDraftAuditId(null); setAuditToAttach(''); composer.current?.focus();
   };
 
-  const send = async (text, cloudTask = null, departmentMove = null) => {
-    if (!text.trim() || busy || !status?.configured) return;
+  const send = async (text, cloudTask = null, departmentMove = null, clarification = null) => {
+    if (!text.trim() || busy || uploading || attaching || loading || !status?.configured) return;
     setBusy(true); setError(''); if (!cloudTask) setDraft('');
     const controller = new AbortController(); abort.current = controller;
     let chatId = active;
     try {
       if (!chatId) {
-        const chat = await request('/conversations', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ title: text.trim().slice(0, 80), audit_session_id: attachAudit ? currentSessionId : null }), signal: controller.signal });
+        const chat = await request('/conversations', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ title: text.trim().slice(0, 80), audit_session_id: draftAuditId }), signal: controller.signal });
         chatId = chat.id; activeRef.current = chatId;
         setActive(chatId); setChats(old => [chat, ...old]); sessionStorage.setItem(storageKey, chatId);
+        try {await loadRegister(chatId);} catch(failure) {setError(failure.message);}
       }
       const requestId = crypto.randomUUID();
       const pending = { id: requestId, request_id: requestId, prompt: text, status: 'pending' };
       setTurns(old => [...old, pending]);
-      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask, department_move: departmentMove }), signal: controller.signal });
+      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask, department_move: departmentMove, clarification }), signal: controller.signal });
       if (activeRef.current !== chatId) return;
       setTurns(old => old.map(turn => turn.id === requestId ? result : turn));
       if (result.status === 'failed') setError('Модель не смогла завершить ответ. Сообщение сохранено; можно повторить запрос.');
@@ -198,10 +223,10 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
     <div className="dialogue-column">
       <div className="dialogue-toolbar">
         <label className="sr-only" htmlFor="conversation">Сохранённый диалог</label>
-        <select id="conversation" value={active || ''} onChange={e => e.target.value ? open(e.target.value) : fresh()} disabled={busy || uploading}>
+        <select id="conversation" value={active || ''} onChange={e => e.target.value ? open(e.target.value) : fresh()} disabled={busy || uploading || attaching}>
           <option value="">Новый план перехода</option>{chats.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
         </select>
-        <button className="icon-button" aria-label="Новый диалог" title="Новый диалог" onClick={fresh} disabled={busy || uploading}><Icon name="plus"/></button>
+        <button className="icon-button" aria-label="Новый диалог" title="Новый диалог" onClick={fresh} disabled={busy || uploading || attaching}><Icon name="plus"/></button>
         <span className="connection-state">{status ? (status.mode === 'local_model' ? 'Модель внутри контура' : 'Офлайн-режим') : 'Подключаем…'}</span>
       </div>
       {hasSide && <div className="mobile-workspace-tabs"><button aria-pressed={mobileView === 'dialogue'} onClick={() => setMobileView('dialogue')}>Диалог</button><button aria-pressed={mobileView === 'diagram'} onClick={() => setMobileView('diagram')}>Результаты</button></div>}
@@ -220,7 +245,8 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
             {turn.response.actions.length > 0 && <div className="answer-actions"><h3>Следующие действия</h3><ul>{turn.response.actions.map((action, index) => <li key={index}>{action}</li>)}</ul></div>}
             {turn.response.unknowns.length > 0 && <details className="unknown-details"><summary>Что ещё нужно выяснить · {turn.response.unknowns.length}</summary><ul>{turn.response.unknowns.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
             {turn.response.changes?.length > 0 && <ChangeProposal chatId={active} turn={turn} canEdit={canEdit} onApplied={applied}/>}
-            {turn.response.questions.length > 0 && latestAnswer?.id === turn.id && <section className="clarification-entry" aria-labelledby={`questions-${turn.id}`}><h3 id={`questions-${turn.id}`}>Уточним условия перехода</h3><Questions key={turn.id} questions={turn.response.questions} owner={owner} chat={active} revision={turn.id} onSend={send} busy={busy}/></section>}
+            {turn.response.questions.length > 0 && latestAnswer?.id === turn.id && <section className="clarification-entry" aria-labelledby={`questions-${turn.id}`}><h3 id={`questions-${turn.id}`}>Уточним условия перехода</h3><Questions key={turn.id} questions={turn.response.questions} owner={owner} chat={active} revision={turn.id} onSend={(text,form)=>send(text,null,null,form)} busy={busy}/></section>}
+            {turn.condition_suggestions && turn.base_audit_id===attachedAudit && <button className="ghost-btn" type="button" onClick={()=>{setTransferTurn(turn);setSideView('plan');setPlanView('steps');setMobileView('diagram');}}>Перенести уточнения в план</button>}
           </article>}
           {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt)} disabled={busy}>Повторить запрос</button></div>}
         </div>)}
@@ -231,14 +257,24 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
         {error && <div role="alert" className="inline-error"><p>{error}</p>{active && <button onClick={() => open(active)} disabled={busy}>Обновить диалог</button>}</div>}
         {status?.mode === 'offline' && <p className="context-note">Офлайн доступны схемы, формы уточнений и команды для ОЗУ, диска и числа ядер.</p>}
         {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Общие рекомендации через API</button><p className="context-note">В API уйдёт только общая категория готовности. Реестр и переписка останутся здесь.</p></div>}
-        <div className="audit-attachment"><Icon name="file"/>{selectedChat ? <span>{selectedChat.audit_session_id ? `Подключён аудит №${selectedChat.audit_session_id}` : 'Диалог без реестра'}</span> : currentSessionId ? <label><input type="checkbox" checked={attachAudit} onChange={e => setAttachAudit(e.target.checked)}/>Использовать последний аудит · {auditSessions.find(a => a.id === currentSessionId)?.filename || `№${currentSessionId}`}</label> : <span>Реестр не подключён</span>}
-          {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; void handleUpload(file);}} disabled={busy || uploading}/></label>}
+        <div className="audit-attachment"><Icon name="file"/><span>{attachedAudit ? `Подключён аудит №${attachedAudit}` : 'Реестр не подключён'}</span>
+          {auditSessions.length>0&&<details className="audit-picker">
+            <summary>{attachedAudit?'Сменить проверку':'Выбрать проверку'}</summary>
+            <form onSubmit={event=>{event.preventDefault();const picker=event.currentTarget.closest('details');if(!auditToAttach||busy||uploading||attaching)return;picker.open=false;void connectAudit(Number(auditToAttach));}}>
+              <label>Сохранённая проверка <select aria-label="Сохранённая проверка" value={auditToAttach} onChange={event=>setAuditToAttach(event.target.value)}>
+                <option value="">Выберите реестр</option>{auditSessions.map(audit=><option key={audit.id} value={audit.id} disabled={audit.id===attachedAudit}>№{audit.id} · {audit.filename}{audit.id===currentSessionId?' · выбран в обзоре':''}</option>)}
+              </select></label>
+              <button className="ghost-btn" disabled={!auditToAttach||busy||uploading||attaching}>Подключить проверку</button>
+              {active&&attachedAudit&&<small>Новые ответы будут использовать выбранный реестр.</small>}
+            </form>
+          </details>}
+          {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; void handleUpload(file);}} disabled={busy || uploading || attaching}/></label>}
         </div>
         {context?.summary && <p className="context-note">По сохранённой проверке: {context.summary.total} мест. Полноту данных и совместимость нужно подтвердить.</p>}
         <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft); }}>
           <label className="sr-only" htmlFor="migration-message">Задача миграции</label>
           <textarea ref={composer} id="migration-message" rows={3} placeholder="Какое подразделение и какие задачи вы хотите перенести?" value={draft} onChange={e => setDraft(e.target.value)} maxLength={6000} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(draft); } }}/>
-          <div className="composer-controls"><span>Ctrl + Enter · отправить</span>{busy ? <button type="button" className="ghost-btn" onClick={() => abort.current?.abort()}>Прекратить ожидание</button> : <button className="send-button" aria-label="Отправить сообщение" disabled={!draft.trim() || !status?.configured || uploading}><Icon name="send"/></button>}</div>
+          <div className="composer-controls"><span>Ctrl + Enter · отправить</span>{busy ? <button type="button" className="ghost-btn" onClick={() => abort.current?.abort()}>Прекратить ожидание</button> : <button className="send-button" aria-label="Отправить сообщение" disabled={!draft.trim() || !status?.configured || uploading || attaching || loading}><Icon name="send"/></button>}</div>
         </form>
         <p className="assistant-footnote">Правки реестра применяются после вашего подтверждения. Исходный снимок сохраняется.</p>
       </div>
@@ -246,7 +282,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
     {hasSide && <aside className="diagram-column" aria-label="Реестр и схема перехода">
       <div className="result-tabs"><button aria-pressed={sideView === 'plan'} disabled={!active} onClick={() => setSideView('plan')}>План</button><button aria-pressed={sideView === 'inventory'} onClick={() => setSideView('inventory')}>Реестр · {register.rows.length}</button><button aria-pressed={sideView === 'materials'} disabled={!active} onClick={() => setSideView('materials')}>Материалы</button></div>
       {active && sideView === 'plan' && <div className="plan-view-switch" role="group" aria-label="Режим просмотра плана"><button className="ghost-btn" aria-pressed={planView==='steps'} onClick={()=>setPlanView('steps')}>Шаги и условия</button><button className="ghost-btn" aria-pressed={planView==='map'} disabled={!selectedRevision} onClick={()=>setPlanView('map')}>Схема и цифры</button></div>}
-      {active && <div hidden={sideView !== 'plan' || planView !== 'steps'}><ConditionsPanel key={`${active}:${selectedChat?.audit_session_id ?? ''}`} chatId={active} suggestedSteps={selectedRevision?.response.actions || []}/></div>}
+      {active && <div hidden={sideView !== 'plan' || planView !== 'steps'}><ConditionsPanel key={`${active}:${attachedAudit ?? ''}`} owner={owner} chatId={active} auditId={attachedAudit} suggestedSteps={selectedRevision?.response.actions || []} suggestions={transfer} onDismissSuggestions={()=>setTransferTurn(null)}/></div>}
       {active && sideView==='materials' && <MaterialsPanel key={active} chatId={active} busy={busy} onSearch={query=>{setMobileView('dialogue');void send(`По материалам: ${query}`);}}/>}
       {sideView === 'inventory' && <InventoryPanel key={register.audit_id || 'empty'} rows={register.rows} auditId={register.audit_id} canEdit={canEdit} canMove={Boolean(active && register.audit_id && !busy)} onMove={move=>{setMobileView('dialogue');return send('Предпросмотр изменения подразделения',null,move);}} onPrompt={text => {setDraft(text);setMobileView('dialogue');composer.current?.focus();}}/>}
       {sideView === 'plan' && planView==='map' && selectedRevision && <>

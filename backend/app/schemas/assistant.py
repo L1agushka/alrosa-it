@@ -5,6 +5,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .audit import AuditSessionSummary
 
+ConditionKey = Literal["target", "software", "workflows", "peripherals", "integrations"]
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -14,6 +16,7 @@ class Question(StrictModel):
     id: str = Field(min_length=1, max_length=48, pattern=r"^[a-z0-9_-]+$")
     text: str = Field(min_length=1, max_length=400)
     options: list[str] = Field(default_factory=list, max_length=6)
+    condition: ConditionKey | None = None
 
 
 class DiagramNode(StrictModel):
@@ -120,11 +123,29 @@ class DepartmentMove(StrictModel):
         return self
 
 
+class ClarificationSubmission(StrictModel):
+    turn_id: UUID
+    answers: dict[str, str] = Field(min_length=1, max_length=4)
+
+    @model_validator(mode="after")
+    def bounded_answers(self):
+        if any(not value.strip() or len(value) > 1500 for value in self.answers.values()):
+            raise ValueError("Допустимо от 1 до 1500 символов на ответ")
+        return self
+
+
 class TurnCreate(StrictModel):
     request_id: UUID
     message: str = Field(min_length=1, max_length=6000)
     cloud_task: Literal["plan", "compatibility", "risks"] | None = None
     department_move: DepartmentMove | None = None
+    clarification: ClarificationSubmission | None = None
+
+    @model_validator(mode="after")
+    def clarification_is_private(self):
+        if self.clarification and (self.cloud_task or self.department_move):
+            raise ValueError("Уточнения отправляются отдельным действием")
+        return self
 
 
 class ConversationRead(BaseModel):
@@ -162,6 +183,7 @@ class TurnRead(BaseModel):
     base_audit_id: int | None = None
     applied_audit_id: int | None = None
     material_sources: list[MaterialSource] | None = None
+    condition_suggestions: dict[ConditionKey, str] | None = None
 
 
 class ApplyChanges(StrictModel):

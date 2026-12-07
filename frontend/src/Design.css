@@ -125,6 +125,12 @@ textarea { resize:vertical; }
 .composer-area { flex-shrink:0; padding-top:12px; }.audit-attachment { display:flex; flex-wrap:wrap; align-items:center; gap:8px; color:var(--muted); font-size:12px; padding:4px 0 12px; }
 .audit-attachment>svg { width:16px; height:16px; flex-shrink:0; }.audit-attachment>span,.audit-attachment>label { min-width:0; overflow-wrap:anywhere; }
 .audit-attachment>label { display:flex; gap:8px; align-items:center; }.audit-attachment input[type=checkbox] { margin:0; flex-shrink:0; }
+.audit-picker { position:relative; }
+.audit-picker summary { color:var(--ice); cursor:pointer; padding:8px 4px; }
+.audit-picker form { position:absolute; z-index:5; bottom:100%; left:0; width:min(360px,calc(100vw - 56px)); padding:12px; display:grid; gap:8px; background:var(--panel); border:1px solid var(--line); border-radius:6px; }
+.audit-picker label { display:grid; gap:4px; min-width:0; }
+.audit-picker select { min-width:0; width:100%; min-height:44px; padding:6px 8px; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+@media(max-width:760px) { .audit-picker[open] { order:3; width:100%; } }
 .attachment-upload { display:inline-flex; align-items:center; min-height:32px; color:var(--ice); margin-left:auto; }
 .message-composer { padding:12px 12px 8px 16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
 .message-composer:focus-within { border-color:var(--ice); }.message-composer textarea { display:block; width:100%; min-height:64px; max-height:200px; resize:vertical; border:0; background:none; padding:0; outline:none; font-size:16px; line-height:26px; }

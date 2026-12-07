@@ -188,6 +188,30 @@ class AssistantService:
     def send(self, id_: str, owner_id: int, admin: bool, command: TurnCreate) -> TurnRead:
         chat = self.repository.owned(id_, owner_id)
         context = self.repository.audit_context(chat.audit_session_id, owner_id, admin)
+        suggestions = None
+        if command.clarification:
+            source = self.repository.turn(id_, str(command.clarification.turn_id), lock=False)
+            if source.status != "succeeded" or source.base_audit_id != chat.audit_session_id:
+                raise AuditError("clarification_stale", "Реестр изменился. Запросите уточнения для текущей проверки", 409)
+            original = MigrationAnswer.model_validate(source.response)
+            questions = {question.id: question for question in original.questions}
+            if set(command.clarification.answers) - questions.keys():
+                raise AuditError("clarification_invalid", "Ответы не совпадают с вопросами", 422)
+            text = []
+            suggestions = {}
+            for key, reply in command.clarification.answers.items():
+                question = questions[key]
+                answer = reply.strip()
+                text.append(f"{question.text}\n{answer}")
+                if question.condition and len(answer) <= 400 and answer != "Пока не знаю":
+                    previous = suggestions.get(question.condition)
+                    combined = f"{previous}\n{answer}" if previous else answer
+                    if len(combined) <= 400:
+                        suggestions[question.condition] = combined
+            message = "Ответы на уточнения:\n\n" + "\n\n".join(text)
+            if len(message) > 6000:
+                raise AuditError("clarification_too_long", "Сократите ответы до 6000 символов", 422)
+            command = command.model_copy(update={"message": message})
         history = self.repository.turns(id_)
         if len(history) >= 100:
             raise AuditError("conversation_limit", "В диалоге уже 100 сообщений. Начните новый план", 409)
@@ -239,7 +263,7 @@ class AssistantService:
                     Decimal(0), Decimal(str(settings.assistant_budget_usd)), chat.audit_session_id)
                 if not created:
                     return turn
-                return self.repository.finish(turn.id, answer.model_dump(mode="json", exclude_unset=True), None, None, None, citations or None)
+                return self.repository.finish(turn.id, answer.model_dump(mode="json", exclude_unset=True), None, None, None, citations or None, suggestions or None)
         if cloud:
             messages = cloud_messages(cloud)
         else:
@@ -277,4 +301,4 @@ class AssistantService:
             estimated = (Decimal(usage["prompt_tokens"]) * Decimal(str(settings.assistant_input_usd_per_million))
                          + Decimal(usage["completion_tokens"]) * Decimal(str(settings.assistant_output_usd_per_million))) / Decimal(1_000_000)
         with self.work:
-            return self.repository.finish(turn.id, answer.model_dump(mode="json", exclude_unset=True), usage, estimated, None, citations or None)
+            return self.repository.finish(turn.id, answer.model_dump(mode="json", exclude_unset=True), usage, estimated, None, citations or None, suggestions or None)

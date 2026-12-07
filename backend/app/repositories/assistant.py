@@ -156,10 +156,12 @@ class AssistantRepository:
             AssistantTurn.conversation_id == conversation_id, AssistantTurn.status == "pending").limit(1)) is not None
 
     def finish(self, id_: str, response: dict | None, usage: dict | None,
-               estimated: Decimal | None, error: str | None, sources: list[dict] | None = None) -> TurnRead:
+               estimated: Decimal | None, error: str | None, sources: list[dict] | None = None,
+               condition_suggestions: dict[str, str] | None = None) -> TurnRead:
         row = self.db.scalar(select(AssistantTurn).where(AssistantTurn.id == id_).with_for_update())
         row.response, row.usage, row.estimated_usd = response, usage, estimated
         row.material_sources = sources
+        row.condition_suggestions = condition_suggestions
         row.status, row.error_code = ("failed", error) if error else ("succeeded", None)
         result = TurnRead.model_validate(row)
         return result
