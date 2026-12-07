@@ -29,6 +29,7 @@ class AssistantTurn(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     base_audit_id = Column(Integer, ForeignKey("audit_sessions.id"), nullable=True)
     applied_audit_id = Column(Integer, ForeignKey("audit_sessions.id"), nullable=True)
+    material_sources = Column(JSON, nullable=True)
 
 
 class AssistantBudget(Base):
@@ -44,3 +45,14 @@ class ConditionRevision(Base):
     audit_id = Column(Integer, ForeignKey("audit_sessions.id", ondelete="SET NULL"))
     conditions = Column(JSON, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AssistantMaterial(Base):
+    __tablename__ = "assistant_materials"
+    __table_args__ = (UniqueConstraint("conversation_id", "name", "digest", name="uq_assistant_material_revision"),)
+    id = Column(String(36), primary_key=True)
+    conversation_id = Column(String(36), ForeignKey("assistant_conversations.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String(160), nullable=False)
+    digest = Column(String(64), nullable=False)
+    text = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

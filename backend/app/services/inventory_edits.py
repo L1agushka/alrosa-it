@@ -10,14 +10,13 @@ from ..schemas.assistant import InventoryChange
 def propose(items: tuple[InventoryItem, ...], changes: list[InventoryChange]) -> tuple[tuple[InventoryItem, ...], dict]:
     updated = list(items)
     ids = {item.workstation_id for item in items}
-    groups = {item.department for item in items}
     for change in changes:
         scope = change.selector
         if set(scope.workstation_ids) - ids:
             raise AuditError("unknown_workstations", "В предложении есть номера мест, которых нет в реестре", 422)
         values = change.updates.model_dump(exclude_unset=True)
-        if "department" in values and values["department"] not in groups:
-            raise AuditError("unknown_department", "Сначала создайте и настройте новую группу в самостоятельном анализе", 422)
+        if any(ord(char) < 32 or ord(char) == 127 for char in values.get("department", "")):
+            raise AuditError("invalid_department", "Название подразделения должно быть одной строкой", 422)
         if "installed_software" in values:
             values["installed_software"] = tuple(dict.fromkeys(name.strip() for name in values["installed_software"]))
         matched = 0

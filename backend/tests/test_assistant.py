@@ -99,15 +99,35 @@ def test_conditions_versions_are_saved_and_used_by_offline_dialogue(assistant, m
     conditions['target'] = {'status': 'confirmed', 'detail': ''}
     assert client.put(path, json=command).status_code == 422
     conditions['target']['detail'] = 'Проверена Astra Linux SE.'
+    conditions['steps'] = [{'id': 'pilot-print', 'title': 'Проверить печать', 'owner': 'ИТ', 'status': 'planned'}]
     second = client.put(path, json=command)
     assert second.json()['revision'] == 2
     versions = client.get(path).json()['versions']
     assert [row['revision'] for row in versions] == [2, 1]
     assert versions[1]['conditions']['target']['status'] == 'unknown'
+    assert versions[1]['conditions']['steps'] == []
+    assert versions[0]['conditions']['steps'][0]['title'] == 'Проверить печать'
     monkeypatch.setattr(settings, 'assistant_local_model_enabled', False)
     answer = send(client, id_, 'Обнови план миграции').json()['response']
     assert {question['id'] for question in answer['questions']} == {'workflows', 'peripherals', 'integrations'}
     assert not calls
+
+
+def test_materials_are_versioned_and_offline_answers_keep_original_excerpt(assistant, monkeypatch):
+    client, chat_id, calls = assistant
+    path = f'/api/v1/assistant/conversations/{chat_id}/materials'
+    monkeypatch.setattr(settings, 'assistant_local_model_enabled', False)
+    first = client.post(path, files={'file': ('guide.md', 'Печать: первый стенд'.encode())}).json()
+    turn = send(client, chat_id, 'По материалам: проверка печати').json()
+    assert turn['material_sources'][0]['id'] == first['id']
+    assert turn['material_sources'][0]['line'] == 1
+    second = client.post(path, files={'file': ('guide.md', 'Печать: второй стенд'.encode())}).json()
+    newer = send(client, chat_id, 'По материалам: проверка печати').json()
+    assert [item['id'] for item in newer['material_sources']] == [second['id']]
+    stored = client.get(f'/api/v1/assistant/conversations/{chat_id}').json()['turns'][0]
+    assert stored['material_sources'][0]['excerpt'] == 'Печать: первый стенд'
+    assert len(client.get(path).json()) == 2 and not calls
+    assert client.post(path, files={'file': ('bad.html', b'<b>HTML</b>')}).status_code == 422
 
 
 def test_failed_provider_is_saved_without_fictional_answer(assistant, monkeypatch):
@@ -138,6 +158,10 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
         'expected_revision': 0, 'expected_audit_id': base, 'conditions': conditions,
     })
     assert saved.status_code == 200
+    material = client.post(f'/api/v1/assistant/conversations/{chat_id}/materials', files={
+        'file': ('private-policy.md', b'PRIVATE-MATERIAL SECRET-DEVICE'),
+    })
+    assert material.status_code == 201
     monkeypatch.setattr(settings, 'assistant_cloud_aggregate_enabled', True)
     monkeypatch.setattr(settings, 'assistant_endpoint', 'https://polza.ai/api/v1')
     captured = []
@@ -162,7 +186,7 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     assert response.status_code == 200 and response.json()['status'] == 'succeeded'
     assert len(captured) == 1
     payload = str(captured[0]['messages'])
-    for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'PRIVATE-INTEGRATION', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
+    for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'PRIVATE-INTEGRATION', 'PRIVATE-MATERIAL', 'private-policy.md', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
         assert private not in payload
     assert 'сводка недоступна' in payload
     assert response.json()['response']['changes'] == []
@@ -187,6 +211,7 @@ def test_conversations_and_diagrams_are_private_even_from_other_admin(assistant)
             other.headers['Authorization'] = 'Bearer '+token
             assert other.get(f'/api/v1/assistant/conversations/{id_}').status_code == 404
             assert other.get(f'/api/v1/assistant/conversations/{id_}/conditions').status_code == 404
+            assert other.get(f'/api/v1/assistant/conversations/{id_}/materials').status_code == 404
             assert send(other,id_).status_code == 404
             assert all(row['id'] != id_ for row in other.get('/api/v1/assistant/conversations').json())
             assert not calls
@@ -287,6 +312,22 @@ def test_stale_prompt_edit_is_rejected(editable):
     client,id_,base,turn=editable
     response=client.post(f'/api/v1/assistant/conversations/{id_}/changes/{turn}',json={'expected_base_audit_id':base+1})
     assert response.status_code == 409
+
+
+def test_department_move_uses_preview_and_preserves_original_inventory(editable):
+    client, id_, base, _ = editable
+    path = f'/api/v1/assistant/conversations/{id_}'
+    group = 'Новый отдел ' + uuid4().hex
+    assert client.post('/api/v1/criteria/groups', json={'name': group}).status_code == 201
+    response = client.post(path + '/turns', json={'request_id': str(uuid4()), 'message': 'Перенос места',
+        'department_move': {'workstation_id': 'EDIT-1', 'destination': group}})
+    assert response.status_code == 200, response.text
+    change_path = f'{path}/changes/{response.json()["id"]}'
+    assert client.get(change_path).json()['affected_rows'] == 1
+    applied = client.post(change_path, json={'expected_base_audit_id': base})
+    assert applied.status_code == 200, applied.text
+    assert client.get(path + '/inventory').json()['rows'][0]['department'] == group
+    assert client.get(f'/api/v1/audit/history/{base}').json()['workstations'][0]['department'] != group
 
 
 def test_other_viewer_cannot_read_registry_or_derived_statistics(editable):

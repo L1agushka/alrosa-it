@@ -220,6 +220,27 @@ textarea { resize:vertical; }
 .migration-readiness li span { color:var(--muted); }
 .conditions-form fieldset { min-width:0; display:grid; gap:8px; padding:0 0 16px; margin:16px 0; border:0; border-bottom:1px solid var(--line); }
 .conditions-form legend { padding:0 0 8px; font-weight:600; }
+.plan-view-switch { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+.plan-view-switch button[aria-pressed=true] { color:var(--ice); border-color:var(--ice); }
+.conditions-form input,.department-tools input,.department-tools select { width:100%; min-width:0; min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--text); }
+.plan-steps { margin:24px 0; }
+.plan-step { border-bottom:1px solid var(--line); }
+.plan-step:last-of-type { margin-bottom:16px; }
+.plan-step summary { min-height:54px; padding:12px 0; cursor:pointer; overflow-wrap:anywhere; }
+.plan-step summary span { display:block; color:var(--muted); margin:4px 0 0 16px; font-size:12px; }
+.plan-step fieldset { border:0; margin:0; padding:8px 0 16px 16px; }
+.clarification-entry .clarifications { margin-top:12px; }
+.clarification-entry .clarifications>p { margin-bottom:12px; }
+.clarification-entry fieldset { padding:8px 0 12px; margin-bottom:12px; }
+.question-options:empty { display:none; }
+.plan-conditions,.department-tools { margin:16px 0; padding:12px 0; border-block:1px solid var(--line); }
+.plan-conditions summary,.department-tools summary { cursor:pointer; min-height:32px; color:var(--ice); }
+.department-tools form { display:grid; gap:8px; margin:16px 0; }
+.materials-list { padding:0; list-style:none; }
+.materials-list li { display:grid; gap:4px; border-bottom:1px solid var(--line); padding:12px 0; overflow-wrap:anywhere; }
+.materials-list small,.material-sources small { color:var(--muted); }
+.materials-panel form button { margin-top:12px; }
+.material-sources blockquote { margin:8px 0 16px; padding:8px 12px; border:1px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
 .audit-history-controls { justify-content:flex-start; align-items:end; gap:12px 16px; margin-bottom:32px; }
 .audit-history-controls label { display:grid; gap:4px; min-width:0; max-width:100%; color:var(--muted); }
 .audit-history-controls select { width:min(380px,100%); min-width:0; }

@@ -15,8 +15,23 @@ from ...models import Workstation, Department
 from ...models.group_policy import GroupPolicy
 from ...schemas.group_policy import PolicySettings
 from ...services.group_policy import get_policy, policy_dict
+from pydantic import BaseModel, Field
 
 router = APIRouter()
+
+
+class GroupCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120, pattern=r'^[^\x00-\x1f\x7f]+$')
+
+
+@router.post("/groups", status_code=201)
+def create_group(body: GroupCreate, _: Annotated[User, Depends(require_analyst)], db: Annotated[Session, Depends(get_db)]):
+    try:
+        policy = get_policy(db, body.name, lock=True)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    db.commit()
+    return policy_dict(policy)
 
 
 @router.get("/groups")

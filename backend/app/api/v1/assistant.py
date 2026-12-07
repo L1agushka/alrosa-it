@@ -1,15 +1,16 @@
 """Authenticated transport for private migration conversations."""
 from typing import Annotated
 from uuid import UUID
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, File, Response, UploadFile
 from sqlalchemy.orm import Session
 from ...core.database import get_db
 from ...dependencies.auth import require_viewer, require_analyst
 from ...models import User
 from ...repositories.assistant import AssistantUnitOfWork
-from ...schemas.assistant import ConversationCreate, ConversationRead, TurnAuditSource, TurnCreate, TurnRead, ApplyChanges
+from ...schemas.assistant import ConversationCreate, ConversationRead, MaterialRead, TurnAuditSource, TurnCreate, TurnRead, ApplyChanges
 from ...schemas.migration_conditions import ConditionsCommand, ConditionsHistory, ConditionsRevision
 from ...services.assistant import AssistantService
+from ...services.materials import MAX_MATERIAL_BYTES
 
 router = APIRouter()
 Viewer = Annotated[User, Depends(require_viewer)]
@@ -46,6 +47,16 @@ def read(id_: UUID, app: Service, current: Viewer):
 @router.get("/conversations/{id_}/conditions", response_model=ConditionsHistory)
 def conditions(id_: UUID, app: Service, current: Viewer):
     return app.conditions(str(id_), current.id)
+
+
+@router.get("/conversations/{id_}/materials", response_model=list[MaterialRead])
+def materials(id_: UUID, app: Service, current: Viewer):
+    return app.materials(str(id_), current.id)
+
+
+@router.post("/conversations/{id_}/materials", response_model=MaterialRead, status_code=201)
+def upload_material(id_: UUID, app: Service, current: Viewer, file: UploadFile = File(...)):
+    return app.add_material(str(id_), current.id, file.filename or "", file.file.read(MAX_MATERIAL_BYTES + 1))
 
 
 @router.put("/conversations/{id_}/conditions", response_model=ConditionsRevision)

@@ -57,6 +57,7 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady }: 
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [fullscreen, setFullscreen] = useState(false);
   const frame = useRef<HTMLElement>(null);
+  const drawing = useRef<SVGSVGElement>(null);
   const uid = useId().replace(/:/g, '');
   const ready = useRef(onReady);
   const expired = useRef(onExpired);
@@ -94,6 +95,31 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady }: 
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [scene]);
   const page = scene?.pages[index];
+  function printDrawing(): void {
+    if (!page || !drawing.current) return;
+    const paper = window.open('', '_blank');
+    if (!paper) { window.alert('Разрешите открыть вкладку для печати.'); return; }
+    paper.opener = null;
+    const doc = paper.document;
+    doc.title = page.title;
+    const style = doc.createElement('style');
+    style.textContent = '@page{size:A4;margin:12mm}body{font:16px system-ui;color:#202924;margin:0}h1{font-size:22px;margin:0 0 12px}svg{width:100%;height:244mm;display:block}button{font:inherit;margin-top:12px}@media print{button{display:none}}';
+    doc.head.append(style);
+    const title = doc.body.appendChild(doc.createElement('h1')); title.textContent = page.title;
+    const copy = doc.importNode(drawing.current, true);
+    copy.setAttribute('viewBox', `0 0 ${page.width} ${page.height}`);
+    copy.removeAttribute('style');
+    const ink: Record<string,string> = {'#303035':'#edf3f0','#e8e8ed':'#202924','#c4c4ce':'#384942','#9ad3be':'#326853','#38383f':'#dce5e0','#8e8e98':'#64726b','#85858f':'#667770','#9d9da8':'#54635c'};
+    for (const element of copy.querySelectorAll('[fill], [stroke]')) {
+      for (const attribute of ['fill','stroke']) {
+        const value = element.getAttribute(attribute)?.toLowerCase();
+        if (value && ink[value]) element.setAttribute(attribute,ink[value]);
+      }
+    }
+    doc.body.append(copy);
+    const button = doc.body.appendChild(doc.createElement('button')); button.textContent = 'Печать / сохранить PDF'; button.onclick = () => paper.print();
+    paper.focus();
+  }
   function fit(): void { setZoom(1); setPan({ x: 0, y: 0 }); }
   function scale(factor: number): void { setZoom(old => Math.max(1, Math.min(8, old * factor))); }
   function box(item: Box) {
@@ -123,10 +149,11 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady }: 
         const action = fullscreen ? document.exitFullscreen() : frame.current?.requestFullscreen();
         void action?.catch(() => {});
       }}>{fullscreen ? 'Свернуть' : 'На весь экран'}</button>}
-      <label>Вид <select value={index} onChange={event => { setIndex(Number(event.target.value)); fit(); }}>
+      <button type="button" onClick={printDrawing}>Печать схемы</button>
+      <label>Вид <select aria-label="Вид схемы" value={index} onChange={event => { setIndex(Number(event.target.value)); fit(); }}>
         {scene.pages.map((item, n) => <option key={item.id} value={n}>{item.title}</option>)}
       </select></label></div>
-    <svg role="img" aria-label={`Схема миграции · ${page.title}`} tabIndex={0}
+    <svg ref={drawing} role="img" aria-label={`Схема миграции · ${page.title}`} tabIndex={0}
       viewBox={`${view.x} ${view.y} ${width} ${height}`} style={{ background: scene.background, height: 'auto', aspectRatio: `${page.width} / ${page.height}` }}
       onKeyDown={event => { const keys: Record<string, number[]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
         if (keys[event.key]) { event.preventDefault(); const [x, y] = keys[event.key]; setPan(old => ({ x: old.x + x * width / 10, y: old.y + y * height / 10 })); } }}

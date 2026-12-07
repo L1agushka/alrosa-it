@@ -19,12 +19,27 @@ class Condition(StrictModel):
         return self
 
 
+class Step(StrictModel):
+    id: str = Field(min_length=1, max_length=40, pattern=r'^[a-zA-Z0-9_-]+$')
+    title: str = Field(min_length=1, max_length=120)
+    owner: str = Field(default="", max_length=100)
+    criteria: str = Field(default="", max_length=280)
+    status: Literal["planned", "working", "done"] = "planned"
+
+
 class Conditions(StrictModel):
     target: Condition
     software: Condition
     workflows: Condition
     peripherals: Condition
     integrations: Condition
+    steps: list[Step] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def unique_steps(self):
+        if len({step.id for step in self.steps}) != len(self.steps):
+            raise ValueError("Номера шагов должны различаться")
+        return self
 
 
 class ConditionsCommand(StrictModel):

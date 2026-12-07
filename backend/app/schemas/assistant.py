@@ -108,10 +108,23 @@ class ConversationCreate(StrictModel):
     title: str = Field(default="План перехода", min_length=1, max_length=120)
 
 
+class DepartmentMove(StrictModel):
+    destination: str = Field(min_length=1, max_length=255, pattern=r'^[^\x00-\x1f\x7f]+$')
+    department: str | None = Field(default=None, min_length=1, max_length=255)
+    workstation_id: str | None = Field(default=None, min_length=1, max_length=255)
+
+    @model_validator(mode="after")
+    def one_scope(self):
+        if bool(self.department) == bool(self.workstation_id):
+            raise ValueError("Выберите одно рабочее место или одно подразделение")
+        return self
+
+
 class TurnCreate(StrictModel):
     request_id: UUID
     message: str = Field(min_length=1, max_length=6000)
     cloud_task: Literal["plan", "compatibility", "risks"] | None = None
+    department_move: DepartmentMove | None = None
 
 
 class ConversationRead(BaseModel):
@@ -120,6 +133,21 @@ class ConversationRead(BaseModel):
     title: str
     audit_session_id: int | None
     created_at: datetime
+
+
+class MaterialRead(StrictModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    digest: str
+
+
+class MaterialSource(StrictModel):
+    id: str
+    name: str
+    digest: str
+    line: int
+    excerpt: str
 
 
 class TurnRead(BaseModel):
@@ -133,6 +161,7 @@ class TurnRead(BaseModel):
     created_at: datetime
     base_audit_id: int | None = None
     applied_audit_id: int | None = None
+    material_sources: list[MaterialSource] | None = None
 
 
 class ApplyChanges(StrictModel):

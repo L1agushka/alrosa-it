@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from ..domain.errors import AuditError
 from ..models import AuditSession, Workstation, Assessment, AssessmentBlocker
-from ..models.assistant import Conversation, AssistantTurn, AssistantBudget, ConditionRevision
+from ..models.assistant import Conversation, AssistantTurn, AssistantBudget, ConditionRevision, AssistantMaterial
 from ..schemas.migration_conditions import Conditions, ConditionsRevision
 from ..schemas.assistant import ConversationRead, TurnRead
 from ..domain.audit import InventoryItem
@@ -30,6 +30,16 @@ class AssistantRepository:
         return [ConditionsRevision.model_validate(row) for row in self.db.scalars(
             query.order_by(ConditionRevision.revision.desc()).limit(limit)
         )]
+
+    def materials(self, id_: str) -> list[AssistantMaterial]:
+        return list(self.db.scalars(select(AssistantMaterial).where(AssistantMaterial.conversation_id == id_)
+                                    .order_by(AssistantMaterial.created_at.desc(), AssistantMaterial.id)))
+
+    def insert_material(self, id_: str, name: str, digest: str, content: str) -> AssistantMaterial:
+        row = AssistantMaterial(id=str(uuid4()), conversation_id=id_, name=name, digest=digest, text=content)
+        self.db.add(row)
+        self.db.flush()
+        return row
 
     def save_conditions(self, chat: Conversation, revision: int, conditions: Conditions) -> ConditionsRevision:
         row = ConditionRevision(conversation_id=chat.id, revision=revision, audit_id=chat.audit_session_id,
@@ -146,9 +156,10 @@ class AssistantRepository:
             AssistantTurn.conversation_id == conversation_id, AssistantTurn.status == "pending").limit(1)) is not None
 
     def finish(self, id_: str, response: dict | None, usage: dict | None,
-               estimated: Decimal | None, error: str | None) -> TurnRead:
+               estimated: Decimal | None, error: str | None, sources: list[dict] | None = None) -> TurnRead:
         row = self.db.scalar(select(AssistantTurn).where(AssistantTurn.id == id_).with_for_update())
         row.response, row.usage, row.estimated_usd = response, usage, estimated
+        row.material_sources = sources
         row.status, row.error_code = ("failed", error) if error else ("succeeded", None)
         result = TurnRead.model_validate(row)
         return result

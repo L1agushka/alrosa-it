@@ -19,8 +19,9 @@ export default function TurnSources({ chatId, turn }) {
     return () => controller.abort();
   }, [open, auditId, chatId, turn.id, retry]);
 
-  if (!auditId && !turn.response.facts?.length) return null;
-  return <details className="unknown-details turn-sources" onToggle={event => setOpen(event.currentTarget.open)}>
+  if (!auditId && !turn.response.facts?.length && !turn.material_sources?.length) return null;
+  return <>
+  {(auditId || turn.response.facts?.length>0) && <details className="unknown-details turn-sources" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{auditId ? `Реестр ответа · проверка №${auditId}` : 'Сведения из диалога'}</summary>
     {open && auditId && <section aria-label="Сохранённая сводка проверки">
       {!source && !error && <p role="status">Загружаем сводку…</p>}
@@ -29,5 +30,7 @@ export default function TurnSources({ chatId, turn }) {
         <p>{source.summary.total} мест: {source.summary.ready} соответствуют правилам, {source.summary.upgrade_required} требуют подготовки, {source.summary.blocked} с блокировкой.</p>}</>}
     </section>}
     {turn.response.facts?.length > 0 && <><p>Что ассистент учёл из диалога</p><ul>{turn.response.facts.map((fact,index) => <li key={index}>{fact}</li>)}</ul></>}
-  </details>;
+  </details>}
+  {turn.material_sources?.length>0 && <div className="material-sources" aria-label="Найденные фрагменты материалов">{turn.material_sources.map((item,index)=><details className="unknown-details" key={`${item.id}:${item.line}:${index}`}><summary>{item.name} · строка {item.line}</summary><small>Версия {item.digest.slice(0,8)}</small><blockquote>{item.excerpt}</blockquote></details>)}</div>}
+  </>;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { request } from './client';
+import PlanSteps from './PlanSteps';
 
 const fields = [
   ['target', 'Целевая ОС и офис', 'Версии целевой ОС и офисного пакета'],
@@ -9,7 +10,7 @@ const fields = [
   ['integrations', 'Интеграции', 'Системы, обмены и доступы, которые нужно проверить'],
 ];
 const statuses = { unknown: 'Неизвестно', verify: 'Нужно проверить', confirmed: 'Подтверждено' };
-const empty = () => Object.fromEntries(fields.map(([key]) => [key, {status:'unknown', detail:''}]));
+const empty = () => ({...Object.fromEntries(fields.map(([key]) => [key, {status:'unknown', detail:''}])),steps:[]});
 
 // Grouped readiness checks adapted from Sinoniks workspace/ProjectReadiness.tsx (b879241).
 function Readiness({ conditions, stale, draft }) {
@@ -27,7 +28,8 @@ function Readiness({ conditions, stale, draft }) {
 }
 
 function downloadVersion(version) {
-  const content = [`Условия перехода. Версия ${version.revision}`, version.audit_id ? `Проверка №${version.audit_id}` : 'Без реестра',
+  const content = [`План перехода. Версия ${version.revision}`, version.audit_id ? `Проверка №${version.audit_id}` : 'Без реестра',
+    ...version.conditions.steps.map((step,index)=>`${index+1}. ${step.title}\n${step.owner}\n${step.criteria}`),
     ...fields.map(([key,label]) => `${label} — ${statuses[version.conditions[key].status]}\n${version.conditions[key].detail || 'Сведения не внесены.'}`),
   ].join('\n\n');
   const url = URL.createObjectURL(new Blob([content], {type:'text/plain;charset=utf-8'}));
@@ -35,7 +37,7 @@ function downloadVersion(version) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function ConditionsPanel({ chatId }) {
+export default function ConditionsPanel({ chatId, suggestedSteps }) {
   const [history, setHistory] = useState(null);
   const [version, setVersion] = useState(null);
   const [draft, setDraft] = useState(empty);
@@ -63,6 +65,7 @@ export default function ConditionsPanel({ chatId }) {
   const save = async event => {
     event.preventDefault();
     if (!history || historical || saving || conflict) return;
+    if (draft.steps.some(step=>!step.title.trim())) {setError('Напишите действие для каждого шага плана.');return;}
     setSaving(true); setError('');
     try {
       const result = await request(path, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
@@ -76,18 +79,21 @@ export default function ConditionsPanel({ chatId }) {
 
   if (!history) return <div className="diagram-status" role="status">{error || 'Загружаем условия перехода…'}{error && <button className="text-button" onClick={() => setRetry(n => n+1)}>Повторить</button>}</div>;
   return <div className="conditions-panel">
-    <h2>Условия перехода</h2>
-    <p className="muted">Здесь можно сохранить то, что команда установила перед миграцией.</p>
+    <h2>План перехода</h2>
+    <p className="muted">Соберите шаги миграции и сохраните версию вместе с условиями проверки.</p>
     {latest && <div className="conditions-version">
-      <label>Версия условий <select value={version || ''} disabled={dirty || saving} onChange={event => {
+      <label>Версия плана <select aria-label="Версия плана" value={version || ''} disabled={dirty || saving} onChange={event => {
         const item = history.versions.find(entry => entry.revision === Number(event.target.value));
         if (item) { setVersion(item.revision); setDraft(item.conditions); }
       }}>{history.versions.map(item => <option key={item.revision} value={item.revision}>Версия {item.revision} · {item.audit_id ? `проверка №${item.audit_id}` : 'без реестра'}</option>)}</select></label>
       <button className="ghost-btn" type="button" onClick={() => downloadVersion(saved)}>Скачать версию</button>
     </div>}
-    <Readiness conditions={draft} stale={stale} draft={dirty}/>
     {historical && <p className="muted">Открыта сохранённая версия. Для редактирования выберите последнюю.</p>}
+    {stale && <p role="status">Версия относится к другому реестру. Сверьте шаги и условия перед сохранением.</p>}
     <form onSubmit={save} className="conditions-form">
+      <PlanSteps steps={draft.steps} update={steps=>setDraft(old=>({...old,steps}))} readonly={historical || saving} saved={!dirty ? saved : null} suggestedSteps={suggestedSteps}/>
+      <details className="plan-conditions"><summary>Условия перехода</summary>
+      <Readiness conditions={draft} stale={false} draft={dirty}/>
       {fields.map(([key, label, hint]) => <fieldset key={key} disabled={historical || saving}>
         <legend>{label}</legend>
         <label>Статус <select aria-label={`Статус: ${label}`} value={draft[key].status} onChange={event => setDraft(old => ({...old,[key]:{...old[key],status:event.target.value}}))}>
@@ -96,6 +102,7 @@ export default function ConditionsPanel({ chatId }) {
         <label>Сведения <textarea aria-label={`Сведения: ${label}`} placeholder={hint} required={draft[key].status === 'confirmed'} maxLength={400} rows={2}
           value={draft[key].detail} onChange={event => setDraft(old => ({...old,[key]:{...old[key],detail:event.target.value}}))}/></label>
       </fieldset>)}
+      </details>
       {error && <p role="alert">{error}</p>}
       <div className="conditions-actions">
         {!historical && <button className="primary-btn" disabled={saving || conflict || (!dirty && !stale)}>{saving ? 'Сохраняем…' : 'Сохранить версию'}</button>}

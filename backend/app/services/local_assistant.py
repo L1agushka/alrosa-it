@@ -44,7 +44,7 @@ def offline_answer(message: str, context: dict) -> MigrationAnswer:
         questions = [Question(id=key, text=question) for key, question in checks.items()
                      if conditions[key]["status"] != "confirmed"][:3]
         return MigrationAnswer(
-            message="План учитывает сохранённые условия перехода. Проверьте оставшиеся пункты во вкладке «Условия перехода»." if questions
+            message="План учитывает сохранённые условия перехода. Проверьте оставшиеся пункты в разделе «План»." if questions
             else "Все условия в этой версии отмечены как подтверждённые. Сверьте результаты проверки реестра перед переходом.",
             diagram=diagram, questions=questions,
         )

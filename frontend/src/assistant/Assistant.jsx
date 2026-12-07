@@ -5,6 +5,7 @@ import InventoryPanel from './InventoryPanel';
 import ChangeProposal from './ChangeProposal';
 import ConditionsPanel from './ConditionsPanel';
 import TurnSources from './TurnSources';
+import MaterialsPanel from './MaterialsPanel';
 // Reused from Sinoniks workspace/file-drop.mjs (b879241).
 import { registerFileDrop } from './file-drop.mjs';
 import { request, diagramAuth } from './client';
@@ -51,28 +52,6 @@ function Questions({ questions, owner, chat, revision, onSend, busy }) {
   </form>;
 }
 
-// Adapted from Sinoniks ProjectClarifications: revision-scoped drafts and a
-// single structured answer submission. ALROSA opens it in a native dialog.
-function ClarificationWindow({ autoOpen, ...props }) {
-  const [open, setOpen] = useState(false);
-  const dialog = useRef(null);
-  const opener = useRef(null);
-  useEffect(() => { if (autoOpen) setOpen(true); }, [autoOpen]);
-  useEffect(() => {
-    const element = dialog.current;
-    if (open && !element.open) element.showModal();
-    if (!open && element.open) element.close();
-  }, [open]);
-  return <div className="clarification-entry">
-    <p>Чтобы продолжить план, нужно уточнить {props.questions.length === 1 ? 'одно условие' : `${props.questions.length} условия`}.</p>
-    <button ref={opener} className="ghost-btn" disabled={props.busy} onClick={() => setOpen(true)}>Заполнить форму уточнений<Icon name="arrow"/></button>
-    <dialog ref={dialog} className="clarification-dialog" aria-labelledby={`questions-title-${props.revision}`} onCancel={() => setOpen(false)} onClose={() => {setOpen(false);opener.current?.focus();}}>
-      <header className="clarification-dialog-header"><h2 id={`questions-title-${props.revision}`}>Уточним условия перехода</h2><button className="icon-button" aria-label="Закрыть форму уточнений" onClick={() => setOpen(false)}><Icon name="close"/></button></header>
-      <div className="clarification-dialog-body"><Questions {...props} onSend={text => {setOpen(false);return props.onSend(text);}}/></div>
-    </dialog>
-  </div>;
-}
-
 export default function Assistant({ owner, fleet = [], onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading }) {
   const [status, setStatus] = useState(null);
   const [chats, setChats] = useState([]);
@@ -88,8 +67,8 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   const [context, setContext] = useState(null);
   const [register, setRegister] = useState({audit_id:null,rows:[]});
   const [sideView, setSideView] = useState('inventory');
+  const [planView, setPlanView] = useState('steps');
   const [dragging, setDragging] = useState(false);
-  const [questionTurn, setQuestionTurn] = useState('');
   const abort = useRef(null);
   const bottom = useRef(null);
   const composer = useRef(null);
@@ -98,7 +77,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   const selectedChat = chats.find(chat => chat.id === active);
   const diagrams = turns.filter(turn => turn.response?.diagram);
   const selectedRevision = diagrams.find(turn => turn.id === revision) || diagrams.at(-1);
-  const latest = turns.at(-1);
+  const latestAnswer = turns.findLast(turn => turn.response);
   const hasSide = Boolean(active || selectedRevision || register.rows.length);
   const storageKey = `alrosa-conversation:${owner}`;
 
@@ -154,7 +133,8 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   const applied = async id => { await onAuditChanged(id); await open(active); setSideView('inventory'); };
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: 'instant', block: 'end' });
+    const answer = bottom.current?.parentElement?.querySelector('.clarification-entry')?.closest('.assistant-message');
+    (answer || bottom.current)?.scrollIntoView({ behavior: 'instant', block: answer ? 'start' : 'end' });
   }, [turns, busy]);
 
   useEffect(() => {
@@ -175,7 +155,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
     setAttachAudit(false); composer.current?.focus();
   };
 
-  const send = async (text, cloudTask = null) => {
+  const send = async (text, cloudTask = null, departmentMove = null) => {
     if (!text.trim() || busy || !status?.configured) return;
     setBusy(true); setError(''); if (!cloudTask) setDraft('');
     const controller = new AbortController(); abort.current = controller;
@@ -189,12 +169,11 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
       const requestId = crypto.randomUUID();
       const pending = { id: requestId, request_id: requestId, prompt: text, status: 'pending' };
       setTurns(old => [...old, pending]);
-      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask }), signal: controller.signal });
+      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask, department_move: departmentMove }), signal: controller.signal });
       if (activeRef.current !== chatId) return;
       setTurns(old => old.map(turn => turn.id === requestId ? result : turn));
       if (result.status === 'failed') setError('Модель не смогла завершить ответ. Сообщение сохранено; можно повторить запрос.');
-      if (result.response?.diagram) { setRevision(result.id); setSideView('diagram'); }
-      if (result.response?.questions?.length && !result.response?.changes?.length) setQuestionTurn(result.id);
+      if (result.response?.diagram) { setRevision(result.id); if (sideView!=='materials' && !selectedRevision) setSideView('plan'); }
       return result.status === 'succeeded';
     } catch (failure) {
       if (failure.name === 'AbortError') setError('Ожидание остановлено. Запрос может ещё завершаться на сервере — обновите диалог.');
@@ -241,7 +220,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
             {turn.response.actions.length > 0 && <div className="answer-actions"><h3>Следующие действия</h3><ul>{turn.response.actions.map((action, index) => <li key={index}>{action}</li>)}</ul></div>}
             {turn.response.unknowns.length > 0 && <details className="unknown-details"><summary>Что ещё нужно выяснить · {turn.response.unknowns.length}</summary><ul>{turn.response.unknowns.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
             {turn.response.changes?.length > 0 && <ChangeProposal chatId={active} turn={turn} canEdit={canEdit} onApplied={applied}/>}
-            {turn.response.questions.length > 0 && latest?.id === turn.id && <ClarificationWindow key={turn.id} autoOpen={questionTurn === turn.id} questions={turn.response.questions} owner={owner} chat={active} revision={turn.id} onSend={send} busy={busy}/>}
+            {turn.response.questions.length > 0 && latestAnswer?.id === turn.id && <section className="clarification-entry" aria-labelledby={`questions-${turn.id}`}><h3 id={`questions-${turn.id}`}>Уточним условия перехода</h3><Questions key={turn.id} questions={turn.response.questions} owner={owner} chat={active} revision={turn.id} onSend={send} busy={busy}/></section>}
           </article>}
           {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt)} disabled={busy}>Повторить запрос</button></div>}
         </div>)}
@@ -265,11 +244,13 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
       </div>
     </div>
     {hasSide && <aside className="diagram-column" aria-label="Реестр и схема перехода">
-      <div className="result-tabs"><button aria-pressed={sideView === 'inventory'} disabled={!register.rows.length} onClick={() => setSideView('inventory')}>Реестр · {register.rows.length}</button><button aria-pressed={sideView === 'diagram'} disabled={!selectedRevision} onClick={() => setSideView('diagram')}>Схема перехода</button>{active && <button aria-pressed={sideView === 'conditions'} onClick={() => setSideView('conditions')}>Условия перехода</button>}</div>
-      {active && <div hidden={sideView !== 'conditions'}><ConditionsPanel key={`${active}:${selectedChat?.audit_session_id ?? ''}`} chatId={active}/></div>}
-      {sideView === 'inventory' && <InventoryPanel rows={register.rows} auditId={register.audit_id} onPrompt={text => {setDraft(text);setMobileView('dialogue');composer.current?.focus();}}/>}
-      {sideView === 'diagram' && selectedRevision && <>
-        <div className="diagram-heading"><div><h2>Схема перехода</h2><p>Карта связывает результаты проверки с действиями. В меню «Вид» — очереди, препятствия и подразделения.</p></div><button className="ghost-btn" onClick={download}>Скачать draw.io</button></div>
+      <div className="result-tabs"><button aria-pressed={sideView === 'plan'} disabled={!active} onClick={() => setSideView('plan')}>План</button><button aria-pressed={sideView === 'inventory'} onClick={() => setSideView('inventory')}>Реестр · {register.rows.length}</button><button aria-pressed={sideView === 'materials'} disabled={!active} onClick={() => setSideView('materials')}>Материалы</button></div>
+      {active && sideView === 'plan' && <div className="plan-view-switch" role="group" aria-label="Режим просмотра плана"><button className="ghost-btn" aria-pressed={planView==='steps'} onClick={()=>setPlanView('steps')}>Шаги и условия</button><button className="ghost-btn" aria-pressed={planView==='map'} disabled={!selectedRevision} onClick={()=>setPlanView('map')}>Схема и цифры</button></div>}
+      {active && <div hidden={sideView !== 'plan' || planView !== 'steps'}><ConditionsPanel key={`${active}:${selectedChat?.audit_session_id ?? ''}`} chatId={active} suggestedSteps={selectedRevision?.response.actions || []}/></div>}
+      {active && sideView==='materials' && <MaterialsPanel key={active} chatId={active} busy={busy} onSearch={query=>{setMobileView('dialogue');void send(`По материалам: ${query}`);}}/>}
+      {sideView === 'inventory' && <InventoryPanel key={register.audit_id || 'empty'} rows={register.rows} auditId={register.audit_id} canEdit={canEdit} canMove={Boolean(active && register.audit_id && !busy)} onMove={move=>{setMobileView('dialogue');return send('Предпросмотр изменения подразделения',null,move);}} onPrompt={text => {setDraft(text);setMobileView('dialogue');composer.current?.focus();}}/>}
+      {sideView === 'plan' && planView==='map' && selectedRevision && <>
+        <div className="diagram-heading"><div><h2>Карта миграции</h2><p>Карта и диаграммы основаны на сохранённой проверке.</p></div><button className="ghost-btn" onClick={download}>Карта в draw.io</button></div>
         <label className="revision-select">Версия схемы<select value={selectedRevision.id} onChange={e => setRevision(e.target.value)}>{diagrams.map((turn, index) => <option key={turn.id} value={turn.id}>Версия {index + 1} · {turn.response.diagram.title}</option>)}</select></label>
         <DiagramViewer auth={diagramAuth} chatId={active} revisionId={selectedRevision.id} onExpired={() => location.reload()}/>
       </>}
