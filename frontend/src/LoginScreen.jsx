@@ -1,41 +1,157 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+const inviteCodePattern = /^[A-Za-z0-9_-]{43}$/;
+const passwordBytes = new TextEncoder();
+
+function inviteFromLocation() {
+    return new URLSearchParams(window.location.hash.slice(1)).get("invite");
+}
+
+function parseInvitation(value) {
+    const trimmed = value.trim();
+    if (inviteCodePattern.test(trimmed)) return trimmed;
+    const link = URL.canParse(trimmed) ? new URL(trimmed) : null;
+    return new URLSearchParams(link?.hash.slice(1)).get("invite") ?? "";
+}
 
 export default function LoginScreen({ onLogin }) {
-    const [email, setEmail] = useState("admin@alrosa.ru");
+    const [linkCode] = useState(inviteFromLocation);
+    const [registering, setRegistering] = useState(linkCode !== null);
+    const [code, setCode] = useState(linkCode ?? "");
+    const [email, setEmail] = useState("");
+    const [fullName, setFullName] = useState("");
     const [password, setPassword] = useState("");
+    const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+    const heading = useRef(null);
+    const switched = useRef(false);
 
-    const submit = async (e) => {
-        e.preventDefault();
+    useEffect(() => {
+        if (linkCode !== null) {
+            window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+        }
+    }, [linkCode]);
+
+    useEffect(() => {
+        if (switched.current) heading.current?.focus();
+    }, [registering]);
+
+    function switchMode() {
+        switched.current = true;
         setError("");
-        setLoading(true);
-        try {
-            const body = new URLSearchParams();
-            body.append("username", email);
-            body.append("password", password);
+        setPassword("");
+        setShowPassword(false);
+        setRegistering(!registering);
+    }
 
-            const res = await fetch("/api/v1/auth/token", {
+    async function submit(event) {
+        event.preventDefault();
+        setError("");
+        const invitation = parseInvitation(code);
+        if (registering) {
+            if (!inviteCodePattern.test(invitation)) {
+                setError("Вставьте ссылку или код, который выдал администратор.");
+                return;
+            }
+            if (!fullName.trim()) {
+                setError("Укажите имя, под которым вас узнают коллеги.");
+                return;
+            }
+            if ([...password].length < 12 || passwordBytes.encode(password).length > 72) {
+                setError("Пароль должен содержать от 12 символов и занимать до 72 байт.");
+                return;
+            }
+        }
+
+        setLoading(true);
+        const payload = registering
+            ? { code: invitation, full_name: fullName.trim(), password }
+            : new URLSearchParams({ username: email.trim(), password });
+        try {
+            const response = await fetch(registering ? "/api/v1/auth/register" : "/api/v1/auth/token", {
                 method: "POST",
-                headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                body,
+                headers: { "Content-Type": registering ? "application/json" : "application/x-www-form-urlencoded" },
+                body: registering ? JSON.stringify(payload) : payload,
             });
-            if (!res.ok) throw new Error(res.status === 401 ? "Проверьте почту и пароль" : "Сервис временно недоступен. Попробуйте ещё раз");
-            const data = await res.json();
-            onLogin(data.access_token);
-        } catch (err) {
-            setError(err.message);
+            if (response.ok) {
+                const session = await response.json();
+                onLogin(session.access_token);
+            } else if (registering && response.status === 400) {
+                setError("Срок приглашения истёк или ссылка уже использована. Попросите администратора выдать новую.");
+            } else if (registering && response.status === 422) {
+                setError("Проверьте код, имя и пароль.");
+            } else if (response.status === 401) {
+                setError("Проверьте почту и пароль.");
+            } else {
+                setError("Сервис временно недоступен. Попробуйте ещё раз.");
+            }
+        } catch {
+            setError("Не удалось связаться с сервером. Проверьте подключение.");
         } finally {
             setLoading(false);
         }
-    };
+    }
 
-    return <main className="login-page"><form onSubmit={submit} className="login-form">
- <div className="eyebrow">ALROSA IT</div><h1>Вход в рабочее пространство</h1>
- <p>Проверка готовности рабочих мест к переходу на отечественное ПО.</p>
- <label htmlFor="login-email">Рабочая почта</label><input id="login-email" name="username" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} />
- <label htmlFor="login-password">Пароль</label><input id="login-password" name="password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
- {error && <p role="alert" className="error">{error === "Failed to fetch" ? "Не удалось связаться с сервером. Проверьте подключение" : error}</p>}
- <button className="primary-btn" type="submit" disabled={loading}>{loading ? "Входим…" : "Войти"}</button><small>Используйте учётную запись, выданную администратором.</small>
- </form></main>;
+    return (
+        <main className="login-page">
+            <section className="login-content" aria-labelledby="login-title">
+                <header className="login-heading">
+                    <h1 id="login-title" tabIndex={-1} ref={heading}>
+                        {registering ? "Создайте учётную запись" : "Вход в ALROSA IT"}
+                    </h1>
+                    <p>{registering
+                        ? "Приглашение привязано к рабочей почте, которую указал администратор."
+                        : "Откройте рабочее пространство для оценки готовности к переходу на отечественное ПО."}
+                    </p>
+                </header>
+
+                <form key={registering ? "registration" : "login"} className="login-form" onSubmit={submit} aria-busy={loading}>
+                    {registering ? <>
+                        {!inviteCodePattern.test(linkCode ?? "") && <label className="login-field" htmlFor="invite-code">
+                            Ссылка или код приглашения
+                            <input id="invite-code" name="invite" autoComplete="off" autoCapitalize="none" spellCheck={false} required
+                                value={code} onChange={event => setCode(event.target.value)} />
+                        </label>}
+                        <label className="login-field" htmlFor="login-name">
+                            Имя и фамилия
+                            <input id="login-name" name="name" autoComplete="name" maxLength={255} required
+                                value={fullName} onChange={event => setFullName(event.target.value)} />
+                        </label>
+                    </> : <label className="login-field" htmlFor="login-email">
+                        Рабочая почта
+                        <input id="login-email" name="username" type="email" autoComplete="username" autoCapitalize="none"
+                            spellCheck={false} required value={email} onChange={event => setEmail(event.target.value)} />
+                    </label>}
+
+                    <div className="login-field">
+                        <label htmlFor="login-password">Пароль</label>
+                        <div className="login-password">
+                            <input id="login-password" name="password" type={showPassword ? "text" : "password"}
+                                autoComplete={registering ? "new-password" : "current-password"} required
+                                aria-describedby={registering ? "login-password-hint" : undefined}
+                                value={password} onChange={event => setPassword(event.target.value)} />
+                            <button type="button" className="login-link" aria-controls="login-password"
+                                aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
+                                onClick={() => setShowPassword(!showPassword)}>
+                                {showPassword ? "Скрыть" : "Показать"}
+                            </button>
+                        </div>
+                        {registering && <small id="login-password-hint">От 12 символов. Можно использовать парольную фразу.</small>}
+                    </div>
+                    {error && <p role="alert" className="error">{error}</p>}
+                    <button className="primary-btn" type="submit" disabled={loading}>
+                        {registering ? (loading ? "Создаём…" : "Создать учётную запись") : (loading ? "Входим…" : "Войти")}
+                    </button>
+                </form>
+
+                <div className="login-switch">
+                    <span>{registering ? "Уже есть учётная запись?" : "Первый вход?"}</span>
+                    <button className="login-link" type="button" disabled={loading} onClick={switchMode}>
+                        {registering ? "Вернуться ко входу" : "Войти по приглашению"}
+                    </button>
+                </div>
+            </section>
+        </main>
+    );
 }

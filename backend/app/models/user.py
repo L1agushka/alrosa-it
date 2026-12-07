@@ -19,3 +19,11 @@ class User(Base):
 
     department = relationship("Department", back_populates="users")
     audit_sessions = relationship("AuditSession", back_populates="creator")
+
+
+class RegistrationInvite(Base):
+    __tablename__ = "registration_invites"
+
+    email = Column(String(255), primary_key=True)
+    token_digest = Column(String(64), nullable=False, unique=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)

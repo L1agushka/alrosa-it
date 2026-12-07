@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Panel } from "./ui";
 import { apiFetch } from "./api.js";
+import InvitePanel from "./InvitePanel.jsx";
 
 export default function AdminPanel() {
     const [users, setUsers] = useState([]);
@@ -66,6 +67,7 @@ export default function AdminPanel() {
 
     return (
         <div style={{ display: "grid", gap: "24px" }}>
+            <InvitePanel />
             {/* Форма создания */}
             <Panel title="➕ Создание нового пользователя" hint="Доступно только администраторам">
                 {error && <div className="error">{error}</div>}

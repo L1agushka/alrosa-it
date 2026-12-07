@@ -4,6 +4,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ...core.database import get_db
@@ -11,9 +12,23 @@ from ...core.security import hash_password
 from ...dependencies.auth import require_admin
 from ...models import User, UserRole
 from ...schemas import UserRead, UserCreate, UserRoleUpdate
+from ...schemas.auth import InviteCreate, InviteRead
+from ...services.registration import AccountAlreadyExists, issue_invitation
 
 
 router = APIRouter()
+
+
+@router.post("/invites", response_model=InviteRead, status_code=201, summary="Выпустить приглашение")
+def create_invite(
+    body: InviteCreate,
+    _: Annotated[User, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    try:
+        return issue_invitation(db, body.email)
+    except AccountAlreadyExists:
+        raise HTTPException(status_code=409, detail="Учётная запись с этой почтой уже существует") from None
 
 
 @router.get("/users", response_model=list[UserRead], summary="Список пользователей")
@@ -30,10 +45,11 @@ def create_user(
     _: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    if db.query(User).filter(User.email == body.email).first():
+    email = body.email.lower()
+    if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(status_code=400, detail="Пользователь с таким email уже существует")
     user = User(
-        email=body.email,
+        email=email,
         hashed_password=hash_password(body.password),
         full_name=body.full_name,
         role=body.role,
