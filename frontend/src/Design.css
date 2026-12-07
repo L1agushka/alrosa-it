@@ -181,8 +181,29 @@ textarea { resize:vertical; }
 .invite-fields input { width:100%; min-width:0; }
 .invite-result { margin-top:16px; }
 .invite-fields + .error { margin-top:12px; }
+.invite-actions { grid-template-columns:minmax(0, 416px) minmax(0, max-content); }
+.invite-actions > div,.admin-confirm > div { display:flex; gap:8px; flex-wrap:wrap; }
+.admin-workspace { display:grid; gap:24px; min-width:0; }
+.admin-users { list-style:none; padding:0; margin:0; }
+.admin-user {
+ display:grid; grid-template-columns:minmax(140px, 1fr) minmax(144px, auto) minmax(260px, auto);
+ gap:12px; align-items:center; padding:12px 0; border-top:1px solid var(--line);
+}
+.admin-identity { display:grid; min-width:0; overflow-wrap:anywhere; }
+.admin-identity span,.admin-identity small,.admin-create small { color:var(--muted); }
+.admin-access { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+.admin-confirm { grid-column:1 / -1; padding:12px; border:1px solid var(--line); border-radius:6px; }
+.admin-confirm p { margin:0 0 8px; }
+.admin-notice { color:var(--ice); }
+.admin-create { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; max-width:700px; }
+.admin-create button { justify-self:start; }
+@media(max-width:1010px) {
+ .invite-actions,.admin-user { grid-template-columns:minmax(0, 1fr); }
+ .admin-user select { justify-self:start; }
+ .admin-access { justify-content:flex-start; }
+}
 @media(max-width:560px) {
- .invite-fields { grid-template-columns:minmax(0, 1fr); }
+ .invite-fields,.admin-create { grid-template-columns:minmax(0, 1fr); }
  .invite-fields button { justify-self:start; }
 }
 /* Existing workflows retain their controls and adopt the same material. */

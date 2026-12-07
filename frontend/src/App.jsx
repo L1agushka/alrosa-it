@@ -676,7 +676,7 @@ function App() {
                     )}
 
                     {/* 🆕 Вкладка управления пользователями (только для админа) */}
-                    {page === "admin" && isAdmin && <AdminPanel />}
+                    {page === "admin" && isAdmin && <AdminPanel currentUserId={me.id} />}
                 </div>
             </main>
 

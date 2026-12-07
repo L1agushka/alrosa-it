@@ -5,18 +5,20 @@ import { Panel } from "./ui";
 export default function InvitePanel() {
     const [email, setEmail] = useState("");
     const [invitation, setInvitation] = useState(null);
-    const [loading, setLoading] = useState(false);
+    const [pending, setPending] = useState(null);
     const [error, setError] = useState("");
     const [copied, setCopied] = useState(false);
+    const [revoked, setRevoked] = useState(false);
 
-    async function issue(event) {
+    async function submit(event) {
         event.preventDefault();
-        setLoading(true);
+        const revoke = event.nativeEvent.submitter?.value === "revoke";
+        setPending(revoke ? "revoke" : "issue");
         setError("");
         setCopied(false);
-        setInvitation(null);
+        setRevoked(false);
         try {
-            const response = await apiFetch("/api/v1/admin/invites", {
+            const response = await apiFetch(revoke ? "/api/v1/admin/invites/revoke" : "/api/v1/admin/invites", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email }),
@@ -24,7 +26,12 @@ export default function InvitePanel() {
             if (!response.ok) {
                 setError(response.status === 409 ? "Учётная запись с этой почтой уже существует."
                     : response.status === 422 ? "Проверьте рабочую почту."
-                    : "Не удалось выпустить приглашение. Попробуйте ещё раз.");
+                    : "Не удалось обновить приглашение. Попробуйте ещё раз.");
+                return;
+            }
+            if (revoke) {
+                setInvitation(null);
+                setRevoked(true);
                 return;
             }
             const data = await response.json();
@@ -34,7 +41,7 @@ export default function InvitePanel() {
         } catch {
             setError("Не удалось связаться с сервером. Проверьте подключение.");
         } finally {
-            setLoading(false);
+            setPending(null);
         }
     }
 
@@ -49,7 +56,7 @@ export default function InvitePanel() {
 
     return (
         <Panel title="Пригласить коллегу" hint="Проверьте рабочую почту и передайте ссылку только её владельцу.">
-            <form className="invite-fields" onSubmit={issue} aria-busy={loading}>
+            <form className="invite-fields invite-actions" onSubmit={submit} aria-busy={pending !== null}>
                 <label className="login-field" htmlFor="invite-email">
                     Рабочая почта
                     <input className="search" id="invite-email" name="email" type="email" maxLength={255}
@@ -57,14 +64,21 @@ export default function InvitePanel() {
                             setEmail(event.target.value);
                             setInvitation(null);
                             setCopied(false);
+                            setRevoked(false);
                             setError("");
-                        }} disabled={loading} />
+                        }} disabled={pending !== null} />
                 </label>
-                <button type="submit" className="primary-btn" disabled={loading}>
-                    {loading ? "Выпускаем…" : "Выпустить приглашение"}
-                </button>
+                <div>
+                    <button type="submit" value="issue" className="primary-btn" disabled={pending !== null}>
+                        {pending === "issue" ? "Выпускаем…" : "Выпустить приглашение"}
+                    </button>
+                    <button type="submit" value="revoke" className="ghost-btn" disabled={pending !== null}>
+                        {pending === "revoke" ? "Отзываем…" : "Отозвать приглашение"}
+                    </button>
+                </div>
             </form>
             {error && <p className="error" role="alert">{error}</p>}
+            {revoked && <p className="admin-notice" role="status">Для этой почты больше нет действующего приглашения.</p>}
             {invitation && <div className="invite-result">
                 <div className="invite-fields">
                     <label className="login-field" htmlFor="invite-link">
@@ -72,7 +86,7 @@ export default function InvitePanel() {
                         <input className="search" id="invite-link" value={invitation.link} readOnly
                             onFocus={event => event.target.select()} />
                     </label>
-                    <button className="ghost-btn" type="button" onClick={copy}>Скопировать ссылку</button>
+                    <button className="ghost-btn" type="button" disabled={pending !== null} onClick={copy}>Скопировать ссылку</button>
                 </div>
                 <p className="muted">Действует до {new Date(invitation.expiresAt).toLocaleString("ru-RU")}.
                     Новое приглашение для той же почты отменит прежнее.</p>

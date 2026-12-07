@@ -63,3 +63,8 @@ def register_account(db: Session, registration: Registration) -> int:
     if user_id is None:
         raise InvalidInvitation
     return user_id
+
+
+def revoke_invitation(db: Session, email: str) -> None:
+    db.execute(delete(RegistrationInvite).where(RegistrationInvite.email == email.lower()))
+    db.commit()

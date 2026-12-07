@@ -9,7 +9,7 @@ from jose import JWTError
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
-from ..core.security import decode_token
+from ..core.security import session_claims
 from ..models import User, UserRole
 
 
@@ -26,19 +26,12 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = decode_token(token)
+        user_id, version = session_claims(token, "access")
     except JWTError:
-        raise credentials_exc
+        raise credentials_exc from None
 
-    if payload.get("type") != "access":
-        raise credentials_exc
-
-    user_id = payload.get("sub")
-    if user_id is None:
-        raise credentials_exc
-
-    user = db.query(User).filter(User.id == int(user_id)).first()
-    if user is None or not user.is_active:
+    user = db.get(User, user_id)
+    if user is None or not user.is_active or user.auth_version != version:
         raise credentials_exc
     return user
 

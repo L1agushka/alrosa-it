@@ -3,185 +3,161 @@ import { Panel } from "./ui";
 import { apiFetch } from "./api.js";
 import InvitePanel from "./InvitePanel.jsx";
 
-export default function AdminPanel() {
-    const [users, setUsers] = useState([]);
-    const [loading, setLoading] = useState(true);
+const roles = {
+    viewer: "Наблюдатель",
+    analyst: "Аналитик",
+    admin: "Администратор",
+};
 
-    // Форма создания
-    const [form, setForm] = useState({
-        email: "", full_name: "", password: "", role: "viewer"
+async function requestUsers(path = "", options = {}) {
+    const response = await apiFetch(`/api/v1/admin/users${path}`, {
+        ...options,
+        headers: { "Content-Type": "application/json" },
     });
-    const [error, setError] = useState("");
-    const [success, setSuccess] = useState("");
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+        if (typeof data?.detail === "string") throw new Error(data.detail);
+        if (response.status === 422) {
+            const passwordIssue = data?.error?.issues?.some(issue => issue.loc?.includes("password"));
+            throw new Error(passwordIssue ? "Пароль должен содержать от 12 символов и занимать до 72 байт."
+                : "Проверьте поля формы.");
+        }
+        throw new Error("Не удалось выполнить действие. Попробуйте ещё раз.");
+    }
+    return data;
+}
 
-    const loadUsers = () => {
-        setLoading(true);
-        apiFetch("/api/v1/admin/users")
-            .then((r) => (r.ok ? r.json() : []))
-            .then(setUsers)
-            .catch((e) => setError("Не удалось загрузить пользователей"))
-            .finally(() => setLoading(false));
-    };
+export default function AdminPanel({ currentUserId }) {
+    const [users, setUsers] = useState(null);
+    const [listError, setListError] = useState("");
+    const [createError, setCreateError] = useState("");
+    const [notice, setNotice] = useState("");
+    const [creating, setCreating] = useState(false);
+    const [updating, setUpdating] = useState(null);
+    const [confirming, setConfirming] = useState(null);
+
+    async function loadUsers(signal) {
+        setListError("");
+        try {
+            setUsers(await requestUsers("", { signal }));
+        } catch (error) {
+            if (!signal?.aborted) setListError(error.message);
+        }
+    }
 
     useEffect(() => {
-        loadUsers();
+        const controller = new AbortController();
+        loadUsers(controller.signal);
+        return () => controller.abort();
     }, []);
 
-    const handleCreate = async (e) => {
-        e.preventDefault();
-        setError("");
-        setSuccess("");
+    async function create(event) {
+        event.preventDefault();
+        const form = event.currentTarget;
+        setCreating(true);
+        setCreateError("");
+        setNotice("");
         try {
-            const res = await apiFetch("/api/v1/admin/users", {
+            const user = await requestUsers("", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(form),
+                body: JSON.stringify(Object.fromEntries(new FormData(form))),
             });
-
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.detail || "Ошибка создания");
-            }
-
-            setSuccess(`Пользователь ${form.email} успешно создан!`);
-            setForm({ email: "", full_name: "", password: "", role: "viewer" });
-            loadUsers(); // Обновить список
-            setTimeout(() => setSuccess(""), 3000);
-        } catch (e) {
-            setError(e.message);
+            form.reset();
+            if (users) setUsers(previous => [...previous, user].sort((a, b) => a.id - b.id));
+            else await loadUsers();
+            setNotice(`Учётная запись для ${user.email} создана.`);
+        } catch (error) {
+            setCreateError(error.message === "Failed to fetch" ? "Сервер недоступен. Попробуйте ещё раз." : error.message);
+        } finally {
+            setCreating(false);
         }
-    };
+    }
 
-    const handleRoleChange = async (userId, newRole) => {
+    async function update(user, endpoint, body) {
+        setUpdating(user.id);
+        setListError("");
+        setNotice("");
         try {
-            await apiFetch(`/api/v1/admin/users/${userId}/role`, {
+            const saved = await requestUsers(`/${user.id}/${endpoint}`, {
                 method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ role: newRole }),
+                body: JSON.stringify(body),
             });
-            loadUsers();
-        } catch (e) {
-            alert("Ошибка изменения роли");
+            setUsers(previous => previous.map(item => item.id === saved.id ? saved : item));
+            setConfirming(null);
+            const action = endpoint === "role" ? "Роль обновлена" : saved.is_active ? "Доступ восстановлен" : "Доступ отозван";
+            setNotice(`${action} для ${saved.email}.`);
+        } catch (error) {
+            setListError(error.message === "Failed to fetch" ? "Сервер недоступен. Попробуйте ещё раз." : error.message);
+        } finally {
+            setUpdating(null);
         }
-    };
+    }
 
     return (
-        <div style={{ display: "grid", gap: "24px" }}>
+        <div className="admin-workspace">
             <InvitePanel />
-            {/* Форма создания */}
-            <Panel title="➕ Создание нового пользователя" hint="Доступно только администраторам">
-                {error && <div className="error">{error}</div>}
-                {success && <div style={{ color: "var(--ok)", marginBottom: "12px", padding: "10px", background: "rgba(95,224,166,.1)", borderRadius: "8px" }}>{success}</div>}
 
-                <form onSubmit={handleCreate} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px" }}>
-                    <label className="slider">
-                        <span>Email</span>
-                        <input
-                            className="search"
-                            type="email"
-                            required
-                            style={{ width: "100%", marginTop: 6 }}
-                            value={form.email}
-                            onChange={(e) => setForm({ ...form, email: e.target.value })}
-                        />
-                    </label>
+            <Panel title="Пользователи системы" hint="Назначайте роли и управляйте доступом к рабочему пространству.">
+                {notice && <p className="admin-notice" role="status">{notice}</p>}
+                {listError && <p className="error" role="alert">{listError}</p>}
+                {users === null ? (listError
+                    ? <button className="ghost-btn" type="button" onClick={() => loadUsers()}>Загрузить снова</button>
+                    : <p className="muted" role="status">Загружаем пользователей…</p>)
+                    : users.length === 0 ? <p className="empty">Пригласите коллегу или создайте учётную запись.</p>
+                        : <ul className="admin-users">
+                            {users.map(user => {
+                                const own = user.id === currentUserId;
+                                const busy = updating !== null;
+                                return <li className="admin-user" key={user.id}>
+                                    <div className="admin-identity">
+                                        <strong>{user.full_name}{own ? " · вы" : ""}</strong>
+                                        <span>{user.email}</span>
+                                        <small>№ {user.id} · {new Date(user.created_at).toLocaleDateString("ru-RU")}</small>
+                                    </div>
+                                    <select aria-label={`Роль: ${user.email}`} value={user.role} disabled={own || busy}
+                                        onChange={event => update(user, "role", { role: event.target.value })}>
+                                        {Object.entries(roles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                    </select>
+                                    <div className="admin-access">
+                                        <span className={`status ${user.is_active ? "ready" : "blocked"}`}>{user.is_active ? "Активен" : "Заблокирован"}</span>
+                                        {!own && <button type="button" className="ghost-btn" disabled={busy}
+                                            aria-expanded={user.is_active ? confirming === user.id : undefined}
+                                            onClick={() => user.is_active
+                                                ? setConfirming(confirming === user.id ? null : user.id)
+                                                : update(user, "access", { is_active: true })}>
+                                            {updating === user.id ? "Сохраняем…" : user.is_active ? "Заблокировать" : "Восстановить доступ"}
+                                        </button>}
+                                    </div>
 
-                    <label className="slider">
-                        <span>ФИО</span>
-                        <input
-                            className="search"
-                            required
-                            style={{ width: "100%", marginTop: 6 }}
-                            value={form.full_name}
-                            onChange={(e) => setForm({ ...form, full_name: e.target.value })}
-                        />
-                    </label>
-
-                    <label className="slider">
-                        <span>Пароль</span>
-                        <input
-                            className="search"
-                            type="password"
-                            required
-                            style={{ width: "100%", marginTop: 6 }}
-                            value={form.password}
-                            onChange={(e) => setForm({ ...form, password: e.target.value })}
-                        />
-                    </label>
-
-                    <label className="slider">
-                        <span>Роль</span>
-                        <select
-                            className="search"
-                            style={{ width: "100%", marginTop: 6 }}
-                            value={form.role}
-                            onChange={(e) => setForm({ ...form, role: e.target.value })}
-                        >
-                            <option value="viewer">Наблюдатель (только просмотр)</option>
-                            <option value="analyst">Аналитик (загрузка аудита)</option>
-                            <option value="admin">Администратор (все права)</option>
-                        </select>
-                    </label>
-
-                    <div style={{ gridColumn: "1 / -1", marginTop: "8px" }}>
-                        <button className="primary-button" type="submit">Создать пользователя</button>
-                    </div>
-                </form>
+                                    {confirming === user.id && <div className="admin-confirm">
+                                        <p>{user.full_name} потеряет доступ. При восстановлении потребуется войти заново.</p>
+                                        <div>
+                                            <button type="button" className="ghost-btn" disabled={busy} onClick={() => setConfirming(null)}>Отмена</button>
+                                            <button type="button" className="primary-btn" disabled={busy}
+                                                onClick={() => update(user, "access", { is_active: false })}>Подтвердить блокировку</button>
+                                        </div>
+                                    </div>}
+                                </li>;
+                            })}
+                        </ul>}
             </Panel>
 
-            {/* Список пользователей */}
-            <Panel title="👥 Пользователи системы" hint="Все зарегистрированные в системе аккаунты">
-                {loading ? (
-                    <p className="empty">Загрузка...</p>
-                ) : (
-                    <div className="table-wrapper">
-                        <table>
-                            <thead>
-                            <tr>
-                                <th>ID</th>
-                                <th>Email</th>
-                                <th>ФИО</th>
-                                <th>Роль</th>
-                                <th>Статус</th>
-                                <th>Создан</th>
-                            </tr>
-                            </thead>
-                            <tbody>
-                            {users.map((u) => (
-                                <tr key={u.id}>
-                                    <td>{u.id}</td>
-                                    <td><strong>{u.email}</strong></td>
-                                    <td>{u.full_name}</td>
-                                    <td>
-                                        <select
-                                            value={u.role}
-                                            onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                                            style={{ background: "var(--panel-2)", border: "1px solid var(--line)", color: "var(--text)", padding: "4px 8px", borderRadius: "4px" }}
-                                        >
-                                            <option value="viewer">viewer</option>
-                                            <option value="analyst">analyst</option>
-                                            <option value="admin">admin</option>
-                                        </select>
-                                    </td>
-                                    <td>
-                      <span className={`status ${u.is_active ? "ready" : "blocked"}`}>
-                        {u.is_active ? "Активен" : "Заблокирован"}
-                      </span>
-                                    </td>
-                                    <td style={{ color: "var(--muted)", fontSize: "12px" }}>
-                                        {new Date(u.created_at).toLocaleDateString("ru-RU")}
-                                    </td>
-                                </tr>
-                            ))}
-                            {!users.length && (
-                                <tr>
-                                    <td colSpan={6} className="empty">Пользователей пока нет</td>
-                                </tr>
-                            )}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
+            <Panel title="Создать учётную запись вручную" hint="Для коллег, которым вы передадите пароль напрямую.">
+                {createError && <p className="error" role="alert">{createError}</p>}
+                <form className="admin-create" onSubmit={create} aria-busy={creating}>
+                    <label className="login-field">Рабочая почта<input className="search" type="email" name="email" maxLength={255} required /></label>
+                    <label className="login-field">Имя и фамилия<input className="search" name="full_name" maxLength={255} required /></label>
+                    <label className="login-field">
+                        Пароль
+                        <input className="search" type="password" name="password" autoComplete="new-password" minLength={12}
+                            maxLength={72} aria-describedby="admin-password-hint" required />
+                        <small id="admin-password-hint">От 12 символов.</small>
+                    </label>
+                    <label className="login-field">Роль<select name="role">
+                        {Object.entries(roles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select></label>
+                    <button className="ghost-btn" type="submit" disabled={creating}>{creating ? "Создаём…" : "Создать учётную запись"}</button>
+                </form>
             </Panel>
         </div>
     );
