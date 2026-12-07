@@ -35,3 +35,12 @@ class AssistantBudget(Base):
     __tablename__ = "assistant_budget"
     id = Column(Integer, primary_key=True)
     allocated_usd = Column(Numeric(12, 8), nullable=False, default=0)
+
+
+class ConditionRevision(Base):
+    __tablename__ = "assistant_condition_revisions"
+    conversation_id = Column(String(36), ForeignKey("assistant_conversations.id", ondelete="CASCADE"), primary_key=True)
+    revision = Column(Integer, primary_key=True)
+    audit_id = Column(Integer, ForeignKey("audit_sessions.id", ondelete="SET NULL"))
+    conditions = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

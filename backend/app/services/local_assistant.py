@@ -29,9 +29,25 @@ def offline_answer(message: str, context: dict) -> MigrationAnswer:
     if re.search(r"реестр|измен|установи|озу", message, re.IGNORECASE) and (match or not has_audit or re.search(r"измен|установи", message, re.IGNORECASE)):
         guidance = 'Для правки используйте команду целиком, например «Установи ОЗУ 16 ГБ для подразделения "Бухгалтерия"». Можно указать диск или ядра, а вместо подразделения — номер места.'
         return MigrationAnswer(message=guidance if has_audit else "Для правки сначала загрузите реестр.", diagram=diagram)
-    if message.startswith("Какие программы и версии") or message.startswith("Какое оборудование и интеграции"):
+    if message.startswith(("Ответы на уточнения:", "Какие программы и версии", "Какое оборудование и интеграции")):
         return MigrationAnswer(message="Ответы сохранены в диалоге. Используйте их как список проверок перед переходом.", diagram=diagram,
             actions=["Сверить указанные версии и рабочие сценарии с целевой ОС", "Проверить периферию и интеграции на тестовом рабочем месте"])
+    conditions = context.get("confirmed_conditions")
+    if conditions:
+        checks = {
+            "software": "Какие программы и версии критичны для работы?",
+            "workflows": "Какие документы и рабочие операции нужно проверить?",
+            "peripherals": "Какую периферию нужно проверить?",
+            "integrations": "Какие интеграции нужно проверить?",
+            "target": "Какую версию ОС и офиса нужно проверить?",
+        }
+        questions = [Question(id=key, text=question) for key, question in checks.items()
+                     if conditions[key]["status"] != "confirmed"][:3]
+        return MigrationAnswer(
+            message="План учитывает сохранённые условия перехода. Проверьте оставшиеся пункты во вкладке «Условия перехода»." if questions
+            else "Все условия в этой версии отмечены как подтверждённые. Сверьте результаты проверки реестра перед переходом.",
+            diagram=diagram, questions=questions,
+        )
     return MigrationAnswer(message="Построил план проверки на основе сохранённого реестра." if has_audit else "Подготовил порядок проверки. Загрузите реестр, чтобы увидеть цифры и ветки перехода.", diagram=diagram,
         questions=[Question(id="software", text="Какие программы и версии критичны для работы?"),
                    Question(id="peripherals", text="Какое оборудование и интеграции нужно проверить?")])

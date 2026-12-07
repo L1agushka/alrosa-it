@@ -7,7 +7,8 @@ from ...core.database import get_db
 from ...dependencies.auth import require_viewer, require_analyst
 from ...models import User
 from ...repositories.assistant import AssistantUnitOfWork
-from ...schemas.assistant import ConversationCreate, ConversationRead, TurnCreate, TurnRead, ApplyChanges
+from ...schemas.assistant import ConversationCreate, ConversationRead, TurnAuditSource, TurnCreate, TurnRead, ApplyChanges
+from ...schemas.migration_conditions import ConditionsCommand, ConditionsHistory, ConditionsRevision
 from ...services.assistant import AssistantService
 
 router = APIRouter()
@@ -42,9 +43,24 @@ def read(id_: UUID, app: Service, current: Viewer):
     return app.read(str(id_), current.id, current.role.value == "admin")
 
 
+@router.get("/conversations/{id_}/conditions", response_model=ConditionsHistory)
+def conditions(id_: UUID, app: Service, current: Viewer):
+    return app.conditions(str(id_), current.id)
+
+
+@router.put("/conversations/{id_}/conditions", response_model=ConditionsRevision)
+def save_conditions(id_: UUID, command: ConditionsCommand, app: Service, current: Viewer):
+    return app.save_conditions(str(id_), current.id, command)
+
+
 @router.post("/conversations/{id_}/turns", response_model=TurnRead)
 def send(id_: UUID, command: TurnCreate, app: Service, current: Viewer):
     return app.send(str(id_), current.id, current.role.value == "admin", command)
+
+
+@router.get("/conversations/{id_}/turns/{turn_id}/source", response_model=TurnAuditSource)
+def turn_audit_source(id_: UUID, turn_id: UUID, app: Service, current: Viewer):
+    return app.turn_audit_source(str(id_), str(turn_id), current.id, current.role.value == "admin")
 
 
 @router.get("/conversations/{id_}/diagram/{turn_id}")

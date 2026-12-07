@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .audit import AuditSessionSummary
 
 
 class StrictModel(BaseModel):
@@ -136,3 +137,10 @@ class TurnRead(BaseModel):
 
 class ApplyChanges(StrictModel):
     expected_base_audit_id: int = Field(gt=0)
+
+
+class TurnAuditSource(StrictModel):
+    audit_id: int
+    target_os: str
+    rules_version: int
+    summary: AuditSessionSummary | None

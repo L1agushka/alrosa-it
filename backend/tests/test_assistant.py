@@ -84,6 +84,32 @@ def test_idempotent_request_never_calls_provider_twice(assistant):
     assert conflict.status_code == 409 and len(calls) == 1
 
 
+def test_conditions_versions_are_saved_and_used_by_offline_dialogue(assistant, monkeypatch):
+    client, id_, calls = assistant
+    path = f"/api/v1/assistant/conversations/{id_}/conditions"
+    conditions = {key: {'status': 'unknown', 'detail': ''} for key in ('target', 'software', 'workflows', 'peripherals', 'integrations')}
+    conditions['software'] = {'status': 'confirmed', 'detail': 'Проверена версия DemoCAD на стенде.'}
+    command = {'expected_revision': 0, 'expected_audit_id': None, 'conditions': conditions}
+    assert client.get(path).json() == {'audit_id': None, 'versions': []}
+    first = client.put(path, json=command)
+    assert first.status_code == 200 and first.json()['revision'] == 1
+    assert client.put(path, json=command).status_code == 409
+    command['expected_revision'] = 1
+    assert client.put(path, json=command).json()['revision'] == 1
+    conditions['target'] = {'status': 'confirmed', 'detail': ''}
+    assert client.put(path, json=command).status_code == 422
+    conditions['target']['detail'] = 'Проверена Astra Linux SE.'
+    second = client.put(path, json=command)
+    assert second.json()['revision'] == 2
+    versions = client.get(path).json()['versions']
+    assert [row['revision'] for row in versions] == [2, 1]
+    assert versions[1]['conditions']['target']['status'] == 'unknown'
+    monkeypatch.setattr(settings, 'assistant_local_model_enabled', False)
+    answer = send(client, id_, 'Обнови план миграции').json()['response']
+    assert {question['id'] for question in answer['questions']} == {'workflows', 'peripherals', 'integrations'}
+    assert not calls
+
+
 def test_failed_provider_is_saved_without_fictional_answer(assistant, monkeypatch):
     client, id_, _ = assistant
     def fail(messages): raise ProviderError("provider_unavailable")
@@ -105,7 +131,13 @@ def test_cloud_endpoint_uses_offline_mode_without_sending_sensitive_text(assista
 
 
 def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeypatch):
-    client, chat_id, _, _ = editable
+    client, chat_id, base, _ = editable
+    conditions = {key: {'status': 'unknown', 'detail': ''} for key in ('target', 'software', 'workflows', 'peripherals', 'integrations')}
+    conditions['integrations'] = {'status': 'verify', 'detail': 'PRIVATE-INTEGRATION'}
+    saved = client.put(f'/api/v1/assistant/conversations/{chat_id}/conditions', json={
+        'expected_revision': 0, 'expected_audit_id': base, 'conditions': conditions,
+    })
+    assert saved.status_code == 200
     monkeypatch.setattr(settings, 'assistant_cloud_aggregate_enabled', True)
     monkeypatch.setattr(settings, 'assistant_endpoint', 'https://polza.ai/api/v1')
     captured = []
@@ -130,7 +162,7 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     assert response.status_code == 200 and response.json()['status'] == 'succeeded'
     assert len(captured) == 1
     payload = str(captured[0]['messages'])
-    for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
+    for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'PRIVATE-INTEGRATION', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
         assert private not in payload
     assert 'сводка недоступна' in payload
     assert response.json()['response']['changes'] == []
@@ -154,6 +186,7 @@ def test_conversations_and_diagrams_are_private_even_from_other_admin(assistant)
             token = other.post('/api/v1/auth/token',data={"username":email,"password":"test-secret"}).json()['access_token']
             other.headers['Authorization'] = 'Bearer '+token
             assert other.get(f'/api/v1/assistant/conversations/{id_}').status_code == 404
+            assert other.get(f'/api/v1/assistant/conversations/{id_}/conditions').status_code == 404
             assert send(other,id_).status_code == 404
             assert all(row['id'] != id_ for row in other.get('/api/v1/assistant/conversations').json())
             assert not calls
@@ -228,6 +261,9 @@ def test_prompt_edit_preview_apply_and_idempotency(editable):
     source = next(box for box in scene['pages'][0]['boxes'] if box['id'] == 'body:inventory')
     assert f'№{base}' in source['text']
     assert scene['pages'][0]['id'] == 'migration-map'
+    source = client.get(f'/api/v1/assistant/conversations/{id_}/turns/{turn}/source').json()
+    assert source['audit_id'] == base
+    assert set(source) == {'audit_id', 'target_os', 'rules_version', 'summary'}
     again=client.post(path,json={'expected_base_audit_id':base})
     assert again.json()['audit_id'] == new_id
     assert again.json()['already_applied'] is True

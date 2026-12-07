@@ -206,6 +206,20 @@ textarea { resize:vertical; }
 .diagram-column:has(.diagram-viewer) .diagram-viewer>svg { height:560px; }
 @media(max-width:760px) { .clarification-dialog-header { padding:16px; }.clarification-dialog-header h2 { font-size:20px; }.clarification-dialog-body { padding:20px 16px; }.diagram-column:has(.diagram-viewer) .diagram-viewer>svg { height:560px; } }
 .dialogue-stream { position:relative; }
+.assistant-workspace { position:relative; }
+.register-drop-hint { position:absolute; z-index:3; inset:8px; display:grid; place-items:center; padding:24px; pointer-events:none; color:var(--text); background:var(--panel); border:2px dashed var(--ice); border-radius:8px; }
+.conditions-panel { padding:16px 0; }
+.conditions-panel h2,.conditions-panel h3 { margin:0 0 8px; }
+.conditions-version,.conditions-actions { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+.conditions-version label,.conditions-form label { display:grid; min-width:0; gap:4px; }
+.conditions-panel select,.conditions-panel textarea { min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--text); }
+.conditions-panel textarea { resize:vertical; }
+.migration-readiness { padding:16px 0; margin-top:16px; border-block:1px solid var(--line); }
+.migration-readiness ul { margin:16px 0; padding:0; list-style:none; }
+.migration-readiness li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding:5px 0; }
+.migration-readiness li span { color:var(--muted); }
+.conditions-form fieldset { min-width:0; display:grid; gap:8px; padding:0 0 16px; margin:16px 0; border:0; border-bottom:1px solid var(--line); }
+.conditions-form legend { padding:0 0 8px; font-weight:600; }
 .audit-history-controls { justify-content:flex-start; align-items:end; gap:12px 16px; margin-bottom:32px; }
 .audit-history-controls label { display:grid; gap:4px; min-width:0; max-width:100%; color:var(--muted); }
 .audit-history-controls select { width:min(380px,100%); min-width:0; }

@@ -3,6 +3,10 @@ import { apiFetch } from '../api';
 import Icon from '../Icon';
 import InventoryPanel from './InventoryPanel';
 import ChangeProposal from './ChangeProposal';
+import ConditionsPanel from './ConditionsPanel';
+import TurnSources from './TurnSources';
+// Reused from Sinoniks workspace/file-drop.mjs (b879241).
+import { registerFileDrop } from './file-drop.mjs';
 import { request, diagramAuth } from './client';
 import { DiagramViewer } from './DiagramViewer';
 import { draftKey, readDraft, saveDraft as writeDraft, removeDraft } from './clarificationDraft';
@@ -23,11 +27,12 @@ function Questions({ questions, owner, chat, revision, onSend, busy }) {
   const [formError, setFormError] = useState('');
   const submit = async event => {
     event.preventDefault();
-    const text = questions.map(q => {
+    const replies = questions.map(q => {
       const path = '/' + q.id;
       const reply = [draft.selected[path]?.join(', '), draft.freeText[path]?.trim(), draft.unknowns[path] ? 'Пока не знаю — оставь условие неизвестным' : ''].filter(Boolean).join('. ');
       return reply ? `${q.text}\n${reply}` : '';
     }).filter(Boolean).join('\n\n');
+    const text = replies ? `Ответы на уточнения:\n\n${replies}` : '';
     if (text.length > 6000) { setFormError('Ответы слишком длинные. Сократите свободные поля и отправьте форму ещё раз.'); return; }
     if (text && await onSend(text)) removeDraft(key);
   };
@@ -83,16 +88,18 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   const [context, setContext] = useState(null);
   const [register, setRegister] = useState({audit_id:null,rows:[]});
   const [sideView, setSideView] = useState('inventory');
+  const [dragging, setDragging] = useState(false);
   const [questionTurn, setQuestionTurn] = useState('');
   const abort = useRef(null);
   const bottom = useRef(null);
   const composer = useRef(null);
   const activeRef = useRef(null);
+  const workspace = useRef(null);
   const selectedChat = chats.find(chat => chat.id === active);
   const diagrams = turns.filter(turn => turn.response?.diagram);
   const selectedRevision = diagrams.find(turn => turn.id === revision) || diagrams.at(-1);
   const latest = turns.at(-1);
-  const hasSide = Boolean(selectedRevision || register.rows.length);
+  const hasSide = Boolean(active || selectedRevision || register.rows.length);
   const storageKey = `alrosa-conversation:${owner}`;
 
   const loadRegister = async id => { const data = await request(`/conversations/${id}/inventory`); if(activeRef.current === id) setRegister(data); };
@@ -125,8 +132,10 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
     if (!active) setRegister({audit_id:attachAudit ? currentSessionId : null, rows:attachAudit ? fleet.map(row => ({workstation_id:row.id,department:row.department,user_fullname:row.user,current_os:row.os,ram_gb:row.ram,cpu_cores:row.cores,disk_gb:row.disk,installed_software:row.installed || []})) : []});
   }, [fleet, currentSessionId, active, attachAudit]);
 
-  const handleUpload = async event => {
-    const auditId = await onUpload(event);
+  const handleUpload = async file => {
+    if (!file || busy || uploading || !canEdit) return;
+    if (!/\.(csv|xlsx)$/i.test(file.name)) { setError('Выберите один реестр в формате CSV или XLSX.'); return; }
+    const auditId = await onUpload(file);
     if (!auditId) return;
     setAttachAudit(true); setSideView('inventory');
     if (active) {
@@ -134,6 +143,14 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
       catch(failure) { setError(failure.message); }
     }
   };
+  useEffect(() => registerFileDrop(workspace.current, {
+    onActive: setDragging,
+    isAvailable: () => canEdit && !busy && !uploading,
+    onFiles: files => {
+      if (files.length !== 1) { setError('Перетащите один реестр CSV или XLSX.'); return; }
+      void handleUpload(files[0]);
+    },
+  }), [canEdit, busy, uploading, active, onUpload]);
   const applied = async id => { await onAuditChanged(id); await open(active); setSideView('inventory'); };
 
   useEffect(() => {
@@ -154,7 +171,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   const fresh = () => {
     if (busy) return;
     activeRef.current = null; setActive(null); setTurns([]); setContext(null); setError('');
-    setRevision(''); setMobileView('dialogue'); sessionStorage.removeItem(storageKey);
+    setRevision(''); setSideView('inventory'); setMobileView('dialogue'); sessionStorage.removeItem(storageKey);
     setAttachAudit(false); composer.current?.focus();
   };
 
@@ -197,14 +214,15 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
     } catch (failure) { setError(failure.message); }
   };
 
-  return <div className={`assistant-workspace ${hasSide ? 'with-diagram' : ''} view-${mobileView}`}>
+  return <div ref={workspace} className={`assistant-workspace ${hasSide ? 'with-diagram' : ''} view-${mobileView}`}>
+    {dragging && <div className="register-drop-hint" role="status">{canEdit && !busy && !uploading ? 'Отпустите один реестр CSV или XLSX' : 'Загрузка сейчас недоступна'}</div>}
     <div className="dialogue-column">
       <div className="dialogue-toolbar">
         <label className="sr-only" htmlFor="conversation">Сохранённый диалог</label>
-        <select id="conversation" value={active || ''} onChange={e => e.target.value ? open(e.target.value) : fresh()} disabled={busy}>
+        <select id="conversation" value={active || ''} onChange={e => e.target.value ? open(e.target.value) : fresh()} disabled={busy || uploading}>
           <option value="">Новый план перехода</option>{chats.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
         </select>
-        <button className="icon-button" aria-label="Новый диалог" title="Новый диалог" onClick={fresh} disabled={busy}><Icon name="plus"/></button>
+        <button className="icon-button" aria-label="Новый диалог" title="Новый диалог" onClick={fresh} disabled={busy || uploading}><Icon name="plus"/></button>
         <span className="connection-state">{status ? (status.mode === 'local_model' ? 'Модель внутри контура' : 'Офлайн-режим') : 'Подключаем…'}</span>
       </div>
       {hasSide && <div className="mobile-workspace-tabs"><button aria-pressed={mobileView === 'dialogue'} onClick={() => setMobileView('dialogue')}>Диалог</button><button aria-pressed={mobileView === 'diagram'} onClick={() => setMobileView('diagram')}>Результаты</button></div>}
@@ -219,6 +237,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
         {turns.map(turn => <div className="dialogue-turn" key={turn.id}>
           <div className="user-message"><span className="sr-only">Вы:</span>{turn.prompt}</div>
           {turn.response && <article className="assistant-message"><div className="message-author">Ассистент миграции</div><div className="answer-prose">{turn.response.message}</div>
+            <TurnSources chatId={active} turn={turn}/>
             {turn.response.actions.length > 0 && <div className="answer-actions"><h3>Следующие действия</h3><ul>{turn.response.actions.map((action, index) => <li key={index}>{action}</li>)}</ul></div>}
             {turn.response.unknowns.length > 0 && <details className="unknown-details"><summary>Что ещё нужно выяснить · {turn.response.unknowns.length}</summary><ul>{turn.response.unknowns.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
             {turn.response.changes?.length > 0 && <ChangeProposal chatId={active} turn={turn} canEdit={canEdit} onApplied={applied}/>}
@@ -234,7 +253,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
         {status?.mode === 'offline' && <p className="context-note">Офлайн доступны схемы, формы уточнений и команды для ОЗУ, диска и числа ядер.</p>}
         {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Общие рекомендации через API</button><p className="context-note">В API уйдёт только общая категория готовности. Реестр и переписка останутся здесь.</p></div>}
         <div className="audit-attachment"><Icon name="file"/>{selectedChat ? <span>{selectedChat.audit_session_id ? `Подключён аудит №${selectedChat.audit_session_id}` : 'Диалог без реестра'}</span> : currentSessionId ? <label><input type="checkbox" checked={attachAudit} onChange={e => setAttachAudit(e.target.checked)}/>Использовать последний аудит · {auditSessions.find(a => a.id === currentSessionId)?.filename || `№${currentSessionId}`}</label> : <span>Реестр не подключён</span>}
-          {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={handleUpload} disabled={busy || uploading}/></label>}
+          {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; void handleUpload(file);}} disabled={busy || uploading}/></label>}
         </div>
         {context?.summary && <p className="context-note">По сохранённой проверке: {context.summary.total} мест. Полноту данных и совместимость нужно подтвердить.</p>}
         <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft); }}>
@@ -246,7 +265,8 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
       </div>
     </div>
     {hasSide && <aside className="diagram-column" aria-label="Реестр и схема перехода">
-      <div className="result-tabs"><button aria-pressed={sideView === 'inventory'} disabled={!register.rows.length} onClick={() => setSideView('inventory')}>Реестр · {register.rows.length}</button><button aria-pressed={sideView === 'diagram'} disabled={!selectedRevision} onClick={() => setSideView('diagram')}>Схема перехода</button></div>
+      <div className="result-tabs"><button aria-pressed={sideView === 'inventory'} disabled={!register.rows.length} onClick={() => setSideView('inventory')}>Реестр · {register.rows.length}</button><button aria-pressed={sideView === 'diagram'} disabled={!selectedRevision} onClick={() => setSideView('diagram')}>Схема перехода</button>{active && <button aria-pressed={sideView === 'conditions'} onClick={() => setSideView('conditions')}>Условия перехода</button>}</div>
+      {active && <div hidden={sideView !== 'conditions'}><ConditionsPanel key={`${active}:${selectedChat?.audit_session_id ?? ''}`} chatId={active}/></div>}
       {sideView === 'inventory' && <InventoryPanel rows={register.rows} auditId={register.audit_id} onPrompt={text => {setDraft(text);setMobileView('dialogue');composer.current?.focus();}}/>}
       {sideView === 'diagram' && selectedRevision && <>
         <div className="diagram-heading"><div><h2>Схема перехода</h2><p>Карта связывает результаты проверки с действиями. В меню «Вид» — очереди, препятствия и подразделения.</p></div><button className="ghost-btn" onClick={download}>Скачать draw.io</button></div>

@@ -8,7 +8,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from ..domain.errors import AuditError
 from ..models import AuditSession, Workstation, Assessment, AssessmentBlocker
-from ..models.assistant import Conversation, AssistantTurn, AssistantBudget
+from ..models.assistant import Conversation, AssistantTurn, AssistantBudget, ConditionRevision
+from ..schemas.migration_conditions import Conditions, ConditionsRevision
 from ..schemas.assistant import ConversationRead, TurnRead
 from ..domain.audit import InventoryItem
 
@@ -23,6 +24,19 @@ class AssistantRepository:
         if row is None:
             raise AuditError("conversation_not_found", "Диалог не найден", 404)
         return row
+
+    def condition_versions(self, id_: str, limit: int = 25) -> list[ConditionsRevision]:
+        query = select(ConditionRevision).where(ConditionRevision.conversation_id == id_)
+        return [ConditionsRevision.model_validate(row) for row in self.db.scalars(
+            query.order_by(ConditionRevision.revision.desc()).limit(limit)
+        )]
+
+    def save_conditions(self, chat: Conversation, revision: int, conditions: Conditions) -> ConditionsRevision:
+        row = ConditionRevision(conversation_id=chat.id, revision=revision, audit_id=chat.audit_session_id,
+                                conditions=conditions.model_dump(mode="json"))
+        self.db.add(row)
+        self.db.flush()
+        return ConditionsRevision.model_validate(row)
 
     def list(self, owner_id: int) -> list[ConversationRead]:
         return [ConversationRead.model_validate(row) for row in self.db.scalars(
@@ -116,9 +130,9 @@ class AssistantRepository:
             for row in self.db.scalars(select(Workstation).where(Workstation.audit_session_id == audit_id)
                                       .order_by(Workstation.id)))
 
-    def turn(self, conversation_id: str, turn_id: str) -> AssistantTurn:
-        row = self.db.scalar(select(AssistantTurn).where(AssistantTurn.conversation_id == conversation_id,
-                                                        AssistantTurn.id == turn_id).with_for_update())
+    def turn(self, conversation_id: str, turn_id: str, *, lock: bool = True) -> AssistantTurn:
+        query = select(AssistantTurn).where(AssistantTurn.conversation_id == conversation_id, AssistantTurn.id == turn_id)
+        row = self.db.scalar(query.with_for_update() if lock else query)
         if row is None:
             raise AuditError("turn_not_found", "Ответ не найден", 404)
         return row
