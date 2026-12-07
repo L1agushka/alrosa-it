@@ -3,6 +3,7 @@ from uuid import uuid4
 from decimal import Decimal
 from xml.etree.ElementTree import fromstring
 import httpx
+import json
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -108,17 +109,27 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     monkeypatch.setattr(settings, 'assistant_cloud_aggregate_enabled', True)
     monkeypatch.setattr(settings, 'assistant_endpoint', 'https://polza.ai/api/v1')
     captured = []
-    from app.integrations.migration_provider import CloudBrief, cloud_messages
-    def provider(brief):
-        assert isinstance(brief, CloudBrief)
-        captured.extend(cloud_messages(brief))
-        return MigrationAnswer.model_validate(ANSWER), {}
-    monkeypatch.setattr('app.services.assistant.complete_migration', provider)
+    real_client = httpx.Client
+
+    def capture(request):
+        assert str(request.url) == 'https://polza.ai/api/v1/chat/completions'
+        captured.append(json.loads(request.content))
+        return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps(ANSWER)}}]})
+
+    def client_factory(**kwargs):
+        assert kwargs['follow_redirects'] is False
+        assert kwargs['trust_env'] is False
+        return real_client(transport=httpx.MockTransport(capture), **kwargs)
+
+    monkeypatch.setattr('app.integrations.migration_provider.httpx.Client', client_factory)
+    from app.integrations.migration_provider import complete_migration
+    monkeypatch.setattr('app.services.assistant.complete_migration', complete_migration)
     path = f'/api/v1/assistant/conversations/{chat_id}/turns'
     response = client.post(path, json={'request_id': str(uuid4()), 'cloud_task': 'plan',
         'message': 'PRIVATE-EMPLOYEE SECRET-DEVICE secret-register.csv'})
     assert response.status_code == 200 and response.json()['status'] == 'succeeded'
-    payload = str(captured)
+    assert len(captured) == 1
+    payload = str(captured[0]['messages'])
     for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
         assert private not in payload
     assert 'сводка недоступна' in payload
