@@ -1,7 +1,9 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..core.config import settings
 from ..models import User, UserRole
+from .deployment import is_demo_account
 
 
 class AccessChangeError(Exception):
@@ -34,6 +36,8 @@ def update_account_access(
     target = accounts.get(target_id)
     if not target:
         raise AccessChangeError(404, "Пользователь не найден")
+    if is_active is True and settings.deployment_mode == "production" and is_demo_account(target):
+        raise AccessChangeError(409, "Демонстрационная учётная запись недоступна в рабочем режиме")
 
     if role is not None:
         target.role = role

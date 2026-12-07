@@ -108,6 +108,7 @@ def _seed_compatibility_rules(
 def _seed_admin(db: Session) -> None:
     """Создаёт дефолтного админа, если ни одного админа нет."""
     from .core.security import hash_password
+    from .core.config import DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD
     from .models import User, UserRole
 
     existing = db.query(User).filter(User.role == UserRole.admin).first()
@@ -115,14 +116,13 @@ def _seed_admin(db: Session) -> None:
         return
 
     admin = User(
-        email="admin@alrosa.ru",
-        hashed_password=hash_password("admin123"),
+        email=DEMO_ADMIN_EMAIL,
+        hashed_password=hash_password(DEMO_ADMIN_PASSWORD),
         full_name="Администратор системы",
         role=UserRole.admin,
         is_active=True,
     )
     db.add(admin)
-    print("INFO:     Создан дефолтный админ: admin@alrosa.local / admin123")
 
 def _seed_criteria(db: Session) -> None:
     from .models import CriteriaWeight, CriteriaSeverity
@@ -137,9 +137,12 @@ def _seed_criteria(db: Session) -> None:
                 is_active=True,
             ))
 def seed_database(db: Session) -> None:
+    from .core.config import settings
+
     os_map = _seed_operating_systems(db)
     software_map = _seed_software(db)
     _seed_compatibility_rules(db, os_map, software_map)
     _seed_criteria(db)
-    _seed_admin(db)
+    if settings.deployment_mode == "demo":
+        _seed_admin(db)
     db.commit()

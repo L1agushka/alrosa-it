@@ -1,5 +1,13 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+
+
+DEMO_SECRET_KEY = "dev-secret-change-me"
+DEMO_DB_PASSWORD = "audit_password"
+DEMO_ADMIN_EMAIL = "admin@alrosa.ru"
+DEMO_ADMIN_PASSWORD = "admin123"
 
 
 class Settings(BaseSettings):
@@ -9,8 +17,13 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    deployment_mode: Literal["demo", "production"] = "production"
+
     # БД
-    database_url: str = "postgresql+psycopg://audit_user:audit_password@localhost:5432/alrosa_audit"
+    database_url: str = Field(
+        default=f"postgresql+psycopg://audit_user:{DEMO_DB_PASSWORD}@localhost:5432/alrosa_audit",
+        repr=False,
+    )
     sql_echo: bool = False
 
     # CORS
@@ -21,8 +34,8 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
     ]
 
-    # JWT (заготовка на будущее)
-    secret_key: str = "dev-secret-change-me"
+    # JWT
+    secret_key: str = Field(default=DEMO_SECRET_KEY, repr=False)
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
 

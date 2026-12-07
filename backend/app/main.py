@@ -10,15 +10,20 @@ from .core.config import settings
 from .core.errors import install_error_handlers
 from .core.database import engine, SessionLocal
 from .seed import seed_database
+from .services.deployment import validate_production_secrets, verify_production_accounts
 from .api.v1.router import api_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-
+    production = settings.deployment_mode == "production"
+    if production:
+        validate_production_secrets(settings)
     # Наполнить справочники
     db = SessionLocal()
     try:
+        if production:
+            verify_production_accounts(db)
         seed_database(db)
         print("INFO:     Database seed completed successfully.")
     except Exception as e:
