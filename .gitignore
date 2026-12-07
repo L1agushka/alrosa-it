@@ -50,3 +50,4 @@ pgdata/
 __pycache__/
 *.pyc
 frontend/public/ml-dashboard.html
+.impeccable/

@@ -1,0 +1,37 @@
+"""Private migration conversations and durable, conservatively budgeted turns."""
+from datetime import datetime
+from sqlalchemy import Column, String, Integer, ForeignKey, DateTime, Text, JSON, Numeric, UniqueConstraint
+from ..core.database import Base
+
+
+class Conversation(Base):
+    __tablename__ = "assistant_conversations"
+    id = Column(String(36), primary_key=True)
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    audit_session_id = Column(Integer, ForeignKey("audit_sessions.id"), nullable=True)
+    title = Column(String(120), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AssistantTurn(Base):
+    __tablename__ = "assistant_turns"
+    __table_args__ = (UniqueConstraint("conversation_id", "request_id", name="uq_assistant_request"),)
+    id = Column(String(36), primary_key=True)
+    conversation_id = Column(String(36), ForeignKey("assistant_conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    request_id = Column(String(36), nullable=False)
+    status = Column(String(16), nullable=False)
+    prompt = Column(Text, nullable=False)
+    response = Column(JSON, nullable=True)
+    error_code = Column(String(64), nullable=True)
+    usage = Column(JSON, nullable=True)
+    reserved_usd = Column(Numeric(12, 8), nullable=False)
+    estimated_usd = Column(Numeric(12, 8), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    base_audit_id = Column(Integer, ForeignKey("audit_sessions.id"), nullable=True)
+    applied_audit_id = Column(Integer, ForeignKey("audit_sessions.id"), nullable=True)
+
+
+class AssistantBudget(Base):
+    __tablename__ = "assistant_budget"
+    id = Column(Integer, primary_key=True)
+    allocated_usd = Column(Numeric(12, 8), nullable=False, default=0)

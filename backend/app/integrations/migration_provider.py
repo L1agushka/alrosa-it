@@ -1,0 +1,186 @@
+"""Adapted from sinoniks-assistant b879241: bounded provider, strict JSON and usage.
+Source: backend/src/partner_agent/runtime/{provider,rag_provider}.py.
+Only the transport loop is synchronous here because ALROSA uses sync SQLAlchemy.
+"""
+import json
+import math
+import zlib
+from dataclasses import dataclass
+from typing import Literal
+from urllib.parse import urlsplit
+from typing import Any
+import httpx
+from ..core.config import settings
+from ..schemas.assistant import MigrationAnswer
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+RESPONSE_CHUNK_BYTES = 64 * 1024
+RAG_RESPONSE_MAX_CHARS = 32000
+
+@dataclass(frozen=True, slots=True)
+class CloudBrief:
+    task: Literal["plan", "compatibility", "risks"]
+    readiness: Literal["unknown", "some_blocked", "mostly_blocked", "no_known_blocks"]
+
+
+def cloud_model_endpoint() -> str | None:
+    if (settings.assistant_cloud_aggregate_enabled and settings.assistant_api_key
+        and settings.assistant_endpoint.rstrip("/") == "https://polza.ai/api/v1"):
+        return "https://polza.ai/api/v1"
+    return None
+
+
+def cloud_messages(brief: CloudBrief) -> list[dict[str, str]]:
+    task = {"plan": "предложи шаги миграции", "compatibility": "предложи проверки совместимости", "risks": "предложи проверку рисков"}[brief.task]
+    readiness = {"unknown": "сводка недоступна", "some_blocked": "есть блокировки", "mostly_blocked": "не менее половины проверенных мест заблокированы", "no_known_blocks": "в расчёте блокировки не выявлены"}[brief.readiness]
+    return [{"role": "system", "content": "Дай общие рекомендации для перехода на отечественные ОС и офис. Не предполагай названия, совместимость, сроки, числа и факт перехода. Пиши по-русски. Верни JSON по схеме: " + json.dumps(MigrationAnswer.model_json_schema(), ensure_ascii=False)},
+            {"role": "user", "content": f"Задача: {task}. Состояние: {readiness}."}]
+
+
+def local_model_endpoint() -> str | None:
+    if not settings.assistant_local_model_enabled:
+        return None
+    try:
+        endpoint = urlsplit(settings.assistant_endpoint)
+        if (endpoint.scheme in {"http", "https"} and endpoint.hostname in {"127.0.0.1", "::1"}
+            and not endpoint.username and endpoint.password is None and not endpoint.query and not endpoint.fragment
+            and endpoint.port and endpoint.path.rstrip("/") == "/v1"):
+            host = "[::1]" if endpoint.hostname == "::1" else "127.0.0.1"
+            return f"{endpoint.scheme}://{host}:{endpoint.port}/v1"
+    except ValueError:
+        pass
+    return None
+
+class ProviderError(RuntimeError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+def bounded_response_body(response: httpx.Response) -> bytes:
+    """Bound both raw wire bytes and decompressed JSON, without eager HTTPX decoding."""
+    length = response.headers.get("content-length")
+    if length and length.isascii() and length.isdecimal() and int(length) > MAX_RESPONSE_BYTES:
+        raise ProviderError("provider_response_too_large")
+    encoding = response.headers.get("content-encoding", "identity").strip().lower()
+    if encoding not in {"", "identity", "gzip", "deflate"}:
+        raise ProviderError("provider_response_encoding")
+    if response.is_stream_consumed:
+        # Mock/custom transports may provide an already buffered, decoded response.
+        # The production network path below reads raw bytes before allocating a full body.
+        try:
+            buffered = response.content
+        except httpx.ResponseNotRead as exc:
+            raise ProviderError("provider_request_failed") from exc
+        if len(buffered) > MAX_RESPONSE_BYTES or response.num_bytes_downloaded > MAX_RESPONSE_BYTES:
+            raise ProviderError("provider_response_too_large")
+        return buffered
+    decoder = (
+        zlib.decompressobj(16 + zlib.MAX_WBITS if encoding == "gzip" else zlib.MAX_WBITS)
+        if encoding in {"gzip", "deflate"} else None
+    )
+    body = bytearray()
+    received = 0
+    for chunk in response.iter_raw(chunk_size=RESPONSE_CHUNK_BYTES):
+        received += len(chunk)
+        if received > MAX_RESPONSE_BYTES:
+            raise ProviderError("provider_response_too_large")
+        # max_length prevents a small compressed chunk from allocating an unbounded result.
+        decoded = (
+            decoder.decompress(chunk, MAX_RESPONSE_BYTES - len(body) + 1) if decoder else chunk
+        )
+        if len(body) + len(decoded) > MAX_RESPONSE_BYTES:
+            raise ProviderError("provider_response_too_large")
+        body.extend(decoded)
+    if decoder is not None and (not decoder.eof or decoder.unused_data):
+        raise ProviderError("provider_request_failed")
+    return bytes(body)
+
+def normalize_usage(raw: Any) -> dict[str, int]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ProviderError("provider_invalid_usage")
+    result: dict[str, int] = {}
+    for target, aliases in (
+        ("prompt_tokens", ("prompt_tokens", "input_tokens")),
+        ("completion_tokens", ("completion_tokens", "output_tokens")),
+        ("total_tokens", ("total_tokens",)),
+    ):
+        values = [raw[key] for key in aliases if key in raw]
+        if any(type(value) is not int or value < 0 for value in values):
+            raise ProviderError("provider_invalid_usage")
+        if values:
+            if len(set(values)) != 1:
+                raise ProviderError("provider_invalid_usage")
+            result[target] = values[0]
+    return result
+
+def decode_model_json(text: str) -> dict[str, Any]:
+    """Reject ambiguous/unpersistable responses before validating their meaning."""
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate_key")
+            result[key] = value
+        return result
+
+    def reject_constant(value: str) -> None:
+        raise ValueError("nonfinite_number")
+
+    # Accept a single complete JSON fence, never arbitrary prose or multiple objects.
+    stripped = text.strip()
+    if stripped.startswith("```json\n") and stripped.endswith("\n```"):
+        text = stripped[8:-4]
+    try:
+        if len(text) > RAG_RESPONSE_MAX_CHARS:
+            raise ValueError("response_size")
+        decoded = json.loads(text, object_pairs_hook=unique, parse_constant=reject_constant)
+        if not isinstance(decoded, dict):
+            raise ValueError("object_required")
+        pending: list[tuple[Any, int]] = [(decoded, 0)]
+        nodes = 0
+        while pending:
+            value, depth = pending.pop()
+            nodes += 1
+            if depth > 64 or nodes > 50_000:
+                raise ValueError("response_complexity")
+            if isinstance(value, str):
+                value.encode("utf-8", errors="strict")
+                if "\x00" in value:
+                    raise ValueError("nul_character")
+            elif isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("nonfinite_number")
+            elif isinstance(value, dict):
+                pending.extend((item, depth + 1) for pair in value.items() for item in pair)
+            elif isinstance(value, list):
+                pending.extend((item, depth + 1) for item in value)
+    except (ValueError, RecursionError, UnicodeError) as error:
+        raise ProviderError("provider_invalid_rag_json") from error
+    return decoded
+
+def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[MigrationAnswer, dict[str, int]]:
+    """One bounded request; no silent retries, fictional fallback or tool execution."""
+    endpoint = cloud_model_endpoint() if isinstance(request, CloudBrief) else local_model_endpoint()
+    if endpoint is None:
+        raise ProviderError("model_endpoint_forbidden")
+    messages = cloud_messages(request) if isinstance(request, CloudBrief) else request
+    try:
+        with httpx.Client(timeout=httpx.Timeout(60, connect=10), follow_redirects=False, trust_env=False) as client:
+            with client.stream("POST", endpoint + "/chat/completions",
+                headers={"Authorization": "Bearer " + settings.assistant_api_key, "Accept-Encoding": "identity"},
+                json={"model": settings.assistant_model, "messages": messages,
+                      "max_tokens": settings.assistant_max_output_tokens,
+                      "response_format": {"type": "json_object"},
+                      "reasoning": {"effort": "low"}}) as response:
+                if response.status_code != 200:
+                    raise ProviderError("provider_unavailable")
+                payload = decode_model_json(bounded_response_body(response).decode("utf-8"))
+        content = payload["choices"][0]["message"]["content"]
+        if not isinstance(content, str):
+            raise ProviderError("provider_invalid_response")
+        return MigrationAnswer.model_validate(decode_model_json(content)), normalize_usage(payload.get("usage"))
+    except ProviderError:
+        raise
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as exc:
+        raise ProviderError("provider_invalid_response") from exc

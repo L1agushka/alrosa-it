@@ -1,0 +1,37 @@
+"""Offline dialogue and explicit, scoped hardware edit commands."""
+import re
+
+from ..schemas.assistant import DiagramNode, InventoryChange, InventorySelector, InventoryUpdates, MigrationAnswer, MigrationDiagram, Question
+
+EDIT = re.compile(
+    r'(?:установи|измени)\s+(ОЗУ|диск|ядра)\s+(?:на\s+)?([0-9]{1,7})(?:\s+ГБ)?\s+'
+    r'(?:для|в)\s+(подразделени[яеи]|места)\s+[«"]([^»"\r\n]{1,255})[»"]\.?', re.IGNORECASE,
+)
+
+
+def offline_answer(message: str, context: dict) -> MigrationAnswer:
+    has_audit = bool(context.get("audit_id"))
+    diagram = MigrationDiagram(title="План проверки", layout="migration_path", nodes=[
+        DiagramNode(id="current", stage="current", label="Сохранённый реестр рабочих мест" if has_audit else "Подключите реестр для расчёта", state="known" if has_audit else "unknown"),
+        DiagramNode(id="checks", stage="checks", label="Подтвердите версии приложений, рабочие сценарии и периферию", state="proposed"),
+        DiagramNode(id="preparation", stage="preparation", label="Устраните замечания и проверьте выбранные замены", state="proposed"),
+        DiagramNode(id="target", stage="target", label=str(context.get("target_os") or "Уточните целевую ОС и офисное ПО")[:160], state="proposed"),
+    ])
+    match = EDIT.fullmatch(message.strip())
+    if match and has_audit:
+        field, value, scope, name = match.groups()
+        columns = {"озу": "ram_gb", "диск": "disk_gb", "ядра": "cpu_cores"}
+        if int(value) <= 1048576 and name.strip():
+            selector = InventorySelector(workstation_ids=[name]) if scope.casefold() == "места" else InventorySelector(department=name)
+            return MigrationAnswer(message="Подготовил правку оборудования. Сверьте изменяемые строки перед пересчётом.", diagram=diagram,
+                changes=[InventoryChange(reason="Уточнение конфигурации оборудования", selector=selector,
+                    updates=InventoryUpdates(**{columns[field.casefold()]: int(value)}))])
+    if re.search(r"реестр|измен|установи|озу", message, re.IGNORECASE) and (match or not has_audit or re.search(r"измен|установи", message, re.IGNORECASE)):
+        guidance = 'Для правки используйте команду целиком, например «Установи ОЗУ 16 ГБ для подразделения "Бухгалтерия"». Можно указать диск или ядра, а вместо подразделения — номер места.'
+        return MigrationAnswer(message=guidance if has_audit else "Для правки сначала загрузите реестр.", diagram=diagram)
+    if message.startswith("Какие программы и версии") or message.startswith("Какое оборудование и интеграции"):
+        return MigrationAnswer(message="Ответы сохранены в диалоге. Используйте их как список проверок перед переходом.", diagram=diagram,
+            actions=["Сверить указанные версии и рабочие сценарии с целевой ОС", "Проверить периферию и интеграции на тестовом рабочем месте"])
+    return MigrationAnswer(message="Построил план проверки на основе сохранённого реестра." if has_audit else "Подготовил порядок проверки. Загрузите реестр, чтобы увидеть цифры и ветки перехода.", diagram=diagram,
+        questions=[Question(id="software", text="Какие программы и версии критичны для работы?"),
+                   Question(id="peripherals", text="Какое оборудование и интеграции нужно проверить?")])

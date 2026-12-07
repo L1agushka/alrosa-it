@@ -46,10 +46,10 @@ function Card({ w, c, i, onPick }) {
   );
 }
 
-export default function Workstations({ rows, c, onPick, onUpload, error, canEdit }) {
+export default function Workstations({ rows, c, onPick, onUpload, error, canEdit, initialDepartment = '' }) {
   const [q, setQ] = useState("");
   const [st, setSt] = useState("");
-  const [dept, setDept] = useState("");
+  const [dept, setDept] = useState(initialDepartment);
   const [sort, setSort] = useState("id");
   const [limit, setLimit] = useState(24);
 

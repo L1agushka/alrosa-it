@@ -1,3 +1,7 @@
+import { clearClarificationDrafts } from "./assistant/clarificationDraft";
+import Assistant from "./assistant/Assistant";
+import Overview from "./Overview";
+import Icon from "./Icon";
 import RulesAndNLPTab from "./RulesAndNLPTab";
 import WorkstationModal from "./WorkstationModal";
 import SoftwareCatalog from "./SoftwareCatalog";
@@ -6,28 +10,27 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import "./Design.css";
 import { Count, Panel } from "./ui";
-import Mosaic from "./Mosaic";
 import Builder from "./Builder";
 import Workstations from "./Workstations";
 import Welcome from "./Welcome";
 import MLAnalytics from "./MLAnalytics";
 import LoginScreen from "./LoginScreen.jsx";
-import { analogs, defaultCriteria, download, evaluate } from "./engine";
+import { defaultCriteria, download, evaluate } from "./engine";
 import { apiFetch } from "./api.js";
 
 const navigation = [
-    { id: "dashboard", icon: "◇", title: "Обзор" },
-    { id: "workstations", icon: "▦", title: "Рабочие места" },
-    { id: "criteria", icon: "☰", title: "Критерии" },
-    { id: "waves", icon: "≋", title: "Волны перехода" },
-    { id: "report", icon: "▤", title: "Отчёт" },
-    { id: "builder", icon: "⬡", title: "Конфигуратор ПК" },
-    { id: "ml", icon: "⌬", title: "Прогноз ML" },
-    { id: "nlp-rules", icon: "◈", title: "Правила ПО" },
-    { id: "admin", icon: "⚙️", title: "Управление" }, // 🆕
+ { id: "assistant", icon: "chat", title: "Ассистент миграции" },
+ { id: "dashboard", icon: "overview", title: "Обзор готовности" },
+ { id: "workstations", icon: "workstations", title: "Рабочие места" },
+ { id: "criteria", icon: "criteria", title: "Критерии групп" },
+ { id: "waves", icon: "waves", title: "Волны перехода" },
+ { id: "report", icon: "report", title: "Отчёт" },
+ { id: "nlp-rules", icon: "rules", title: "Правила ПО" },
+ { id: "builder", icon: "builder", title: "Конфигуратор ПК" },
+ { id: "ml", icon: "ml", title: "Исследование ML" },
+ { id: "admin", icon: "admin", title: "Управление" },
 ];
 
-const statuses = ["Готов", "Частично", "Не готов"];
 
 /* ─────────────────────────────────────────────
    Критерии: пороги (из ОС) + веса (из CriteriaWeight)
@@ -132,9 +135,7 @@ function Criteria({ c, set, osProfiles = [], targetOs, setTargetOs, canEdit, onS
 /* ─────────────────────────────────────────────
    Кнопка запуска анализа
    ───────────────────────────────────────────── */
-function ScanButton({ onScan }) {
- return <button className="ghost-btn overview-button" onClick={onScan}>Показать обзор</button>;
-}
+
 
 /* ─────────────────────────────────────────────
    Маппинг серверных данных.
@@ -187,8 +188,6 @@ function App() {
     const [page, setPage] = useState("dashboard");
     const [fleet, setFleet] = useState([]);
     const [auditSessions, setAuditSessions] = useState([]);
-    const [softwareStats, setSoftwareStats] = useState([]);
-    const [blockerStats, setBlockerStats] = useState(null);
     const [currentSessionId, setCurrentSessionId] = useState(null);
 
     // Стейт для кастомных правил
@@ -203,10 +202,13 @@ function App() {
     const [rawCompat, setRawCompat] = useState([]);
 
     const [scanKey, setScanKey] = useState(0);
-    const [focus, setFocus] = useState(null);
     const [selected, setSelected] = useState(null);
     const [error, setError] = useState("");
     const [entered, setEntered] = useState(false);
+    const [navOpen, setNavOpen] = useState(false);
+    const [dataLoading, setDataLoading] = useState(true);
+    const [uploading, setUploading] = useState(false);
+    const [departmentFocus, setDepartmentFocus] = useState("");
 
     /* ─────────── загрузка при старте ─────────── */
     useEffect(() => {
@@ -221,7 +223,7 @@ function App() {
         // 4) ОС + последний аудит
         Promise.all([
             apiFetch("/api/v1/catalog/os").then((r) => (r.ok ? r.json() : [])),
-            apiFetch("/api/v1/audit/latest").then((r) => (r.ok ? r.json() : null)),
+            apiFetch("/api/v1/audit/latest").then((r) => { if (!r.ok) throw new Error("audit_unavailable"); return r.json(); }),
         ])
             .then(([profiles, latest]) => {
                 setOsProfiles(profiles || []);
@@ -246,7 +248,8 @@ function App() {
                 }
                 if (latest?.id) setCurrentSessionId(latest.id);
             })
-            .catch((err) => console.warn("os/latest:", err));
+            .catch(() => setError("Не удалось загрузить сохранённый аудит. Обновите страницу или загрузите реестр повторно."))
+            .finally(() => setDataLoading(false));
 
         // 5) Справочники
         apiFetch("/api/v1/catalog/compatibility")
@@ -259,52 +262,8 @@ function App() {
             .then((s) => setAuditSessions(s || []))
             .catch((err) => console.warn("history:", err));
 
-        apiFetch("/api/v1/catalog/software")
-            .then((r) => (r.ok ? r.json() : []))
-            .then((data) => {
-                const counts = {};
-                (data || []).forEach((sw) => {
-                    const cat = sw.category || "Прочее";
-                    counts[cat] = (counts[cat] || 0) + 1;
-                });
-                setSoftwareStats(
-                    Object.entries(counts).map(([category, count]) => ({ category, count }))
-                );
-            })
-            .catch((err) => console.warn("software:", err));
+
     }, [token]);
-
-    // Блокеры — зависят от targetOs
-    useEffect(() => {
-        if (!token) return;
-        apiFetch("/api/v1/stats/blockers" + (currentSessionId ? "?session_id=" + currentSessionId : ""))
-            .then((r) => (r.ok ? r.json() : null))
-            .then((data) => {
-                if (!data) return;
-                const blockers = (data.top_software || []).map((item) => ({
-                    name: item.key,
-                    category: "ПО",
-                    alternative: "Отечественный аналог",
-                    comment: `Блокирует миграцию на ${item.count} АРМ`,
-                }));
-                setBlockerStats({ ...data, blockers });
-            })
-            .catch((err) => console.warn("blockers:", err));
-    }, [targetOs, token, currentSessionId]);
-
-    /* ─────────── справочник совместимости ─────────── */
-    const compatList = useMemo(() => {
-        if (!rawCompat.length) return analogs;
-        const current = rawCompat.filter((it) => it.target_os_name === targetOs);
-        if (!current.length) return analogs;
-        return current.map((item) => {
-            let label = "Есть";
-            if (item.is_blocker || item.status === "blocker") label = "Нет аналога";
-            else if (item.status === "web_alternative") label = "Вручную";
-            else if (item.status === "partially_compatible") label = "Частично";
-            return [item.software_name, item.analog_name || "—", label];
-        });
-    }, [rawCompat, targetOs]);
 
     const loadPolicies = async () => {
         const response = await apiFetch("/api/v1/criteria/groups");
@@ -395,6 +354,8 @@ function App() {
     const upload = async (e) => {
         const f = e.target.files[0];
         if (!f) return;
+        setUploading(true);
+        let uploadedId = null;
         try {
             setError("");
             const formData = new FormData();
@@ -413,6 +374,8 @@ function App() {
 
             const data = await res.json();
             setFleet(mapServerWorkstations(data.workstations));
+            setCurrentSessionId(data.id);
+            uploadedId = data.id;
             setScanKey((k) => k + 1);
 
             apiFetch("/api/v1/audit/history")
@@ -420,13 +383,15 @@ function App() {
                 .then((s) => {
                     if (s && s.length) {
                         setAuditSessions(s);
-                        setCurrentSessionId(s[0].id);
+
                     }
                 });
         } catch (err) {
             setError(err.message);
         }
+        setUploading(false);
         e.target.value = "";
+        return uploadedId;
     };
 
     /* ─────────── сохранение весов на сервер ─────────── */
@@ -461,7 +426,6 @@ function App() {
                 .join("\n")
         );
 
-    const scan = () => { setPage("dashboard"); setScanKey((k) => k + 1); };
 
     /* ─────────── guard ─────────── */
     if (!token) {
@@ -478,11 +442,12 @@ function App() {
     const isAdmin = me?.role === "admin"; // 🆕 Отдельный флаг для админа
 
     return (
-        <div className="app">
+        <div className={`app ${navOpen ? "nav-open" : ""}`}>
             <a className="skip-link" href="#main-content">К содержимому</a>
             {!entered && (
                 <Welcome
-                    onEnter={() => {
+                    onEnter={(mode) => {
+                        setPage(mode);
                         setEntered(true);
                         setScanKey((k) => k + 1);
                     }}
@@ -500,15 +465,16 @@ function App() {
                         <div className="brand-subtitle">Центр миграции</div>
                     </div>
                 </div>
+                <button className="mode-switch" onClick={() => { setEntered(false); setNavOpen(false); }}>Выбрать режим<Icon name="arrow"/></button>
                 <nav className="navigation" aria-label="Разделы сервиса">
                     {navigation.filter(i => i.id !== "admin" || isAdmin).map((i) => (
                         <button
                             key={i.id}
                             aria-current={page === i.id ? "page" : undefined}
                             className={`nav-item ${page === i.id ? "active" : ""}`}
-                            onClick={() => setPage(i.id)}
+                            onClick={() => { setPage(i.id); setNavOpen(false); }}
                         >
-                            <span className="nav-icon" aria-hidden="true">{i.icon}</span>
+                            <Icon name={i.icon} className="nav-icon"/>
                             <span>{i.title}</span>
                         </button>
                     ))}
@@ -527,6 +493,8 @@ function App() {
                         onClick={() => {
                             localStorage.removeItem("alrosa_token");
                             setToken(null);
+                            setMe(null); setFleet([]); setCurrentSessionId(null); setEntered(false);
+                            clearClarificationDrafts();
                         }}
                     >
                         Выйти
@@ -534,148 +502,22 @@ function App() {
                 </div>
             </aside>
 
-            <main className="main" inert={!entered ? true : undefined} id="main-content" tabIndex={-1}>
-                <header className="topbar">
+            <main className={`main ${page === "assistant" ? "assistant-main" : ""}`} inert={!entered ? true : undefined} id="main-content" tabIndex={-1}>
+                <header className="topbar"><button className="mobile-menu icon-button" aria-label={navOpen ? "Закрыть навигацию" : "Открыть навигацию"} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><Icon name={navOpen ? "close" : "menu"}/></button>
                     <h1 key={page}>
                         {navigation.find((i) => i.id === page)?.title || "Панель"}
                     </h1>
-                    <div className="topbar-actions"><ScanButton onScan={scan} />{canEdit && <label className="upload-action">Загрузить реестр<input type="file" aria-label="Загрузить реестр CSV или XLSX" accept=".csv,.xlsx" onChange={upload} /></label>}</div>
+                    <div className="topbar-actions">{page === "assistant" ? <button className="ghost-btn" onClick={() => setPage("dashboard")}>Самостоятельный анализ<Icon name="arrow"/></button> : <><button className="ghost-btn" onClick={() => setPage("assistant")}>Спросить ассистента<Icon name="chat"/></button>{canEdit && <label className="upload-action">{uploading ? "Загружаем…" : "Загрузить реестр"}<input type="file" aria-label="Загрузить реестр CSV или XLSX" accept=".csv,.xlsx" onChange={upload} disabled={uploading}/></label>}</>}</div>
                 </header>
 
                 <div className="page" key={page}>
                     {error && <div className="error" role="alert">{error}</div>}
-                    {page === "dashboard" && (
-                        <>
-                            <section className="hero">
-                                <div className="hero-text">
-                                    <p>Готовность парка к переходу на отечественную ОС</p>
-                                    <div className="hero-num">
-                                        <Count
-                                            to={(ready / (rows.length || 1)) * 100}
-                                            decimals={1}
-                                            suffix="%"
-                                        />
-                                    </div>
-                                    <span className="hero-sub">
-                    {ready} из {rows.length} рабочих мест соответствуют текущим правилам
-                  </span>
-                                    <div className="legend-btns">
-                                        {statuses.map((s) => (
-                                            <button
-                                                key={s}
-                                                className={`chip ${focus === s ? "on" : ""}`}
-                                                onClick={() => setFocus(focus === s ? null : s)}
-                                            >
-                                                <i
-                                                    className={
-                                                        s === "Готов" ? "ok" : s === "Частично" ? "warn" : "bad"
-                                                    }
-                                                />
-                                                {s}
-                                                <strong>{n(s)}</strong>
-                                            </button>
-                                        ))}
-                                    </div>
-                                    <p className="preview-note">Предпросмотр по действующим правилам групп. Перед переходом проверьте работу программ и оборудования.</p>
-                                    <button className="ghost-btn" onClick={() => setPage("criteria")}>Проверить критерии групп</button>
-                                </div>
-                                <Mosaic
-                                    rows={rows}
-                                    scanKey={scanKey}
-                                    focus={focus}
-                                    onPick={setSelected}
-                                />
-                            </section>
-
-                            <Panel title="Блокирующие факторы" hint="Что мешает переводу сейчас.">
-                                <div className="problems">
-                                    {blockers.map(([t, v]) => (
-                                        <div className="problem" key={t}>
-                                            <strong className="problem-count">{v.count}</strong>
-                                            <div>
-                                                <strong>{t}</strong>
-                                                <span>{v.fix}</span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                    {!blockers.length && (
-                                        <p className="empty">
-                                            Блокирующих факторов не найдено. Проверьте полноту реестра перед переходом.
-                                        </p>
-                                    )}
-                                </div>
-                            </Panel>
-
-                            <div className="content-grid" style={{ marginTop: 24 }}>
-                                <Panel
-                                    title="Справочный каталог ПО"
-                                    hint={`Программы в справочнике (${softwareStats.reduce(
-                                        (acc, s) => acc + s.count,
-                                        0
-                                    )} позиций)`}
-                                >
-                                    <div className="category-bars">
-                                        {softwareStats.map((item) => {
-                                            const maxVal = Math.max(
-                                                ...softwareStats.map((s) => s.count), 1
-                                            );
-                                            const pct = Math.round((item.count / maxVal) * 100);
-                                            return (
-                                                <div className="category-bar-item" key={item.category}>
-                                                    <div className="category-bar-header">
-                                                        <span>{item.category}</span>
-                                                        <strong>{item.count} ПО</strong>
-                                                    </div>
-                                                    <div className="category-bar-track">
-                                                        <div
-                                                            className="category-bar-fill"
-                                                            style={{ width: `${pct}%` }}
-                                                        />
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                        {!softwareStats.length && <p className="empty">Каталог ПО пуст.</p>}
-                                    </div>
-                                </Panel>
-
-                                <Panel
-                                    title={`Причины в сохранённом аудите: ${blockerStats?.target_os || targetOs}`}
-                                    hint={`Диагностика выбранного снимка из БД (${blockerStats?.total_blockers || 0} причин)`}
-                                >
-                                    <div className="db-blockers-list">
-                                        {blockerStats?.blockers?.map((b) => (
-                                            <div className="db-blocker-card" key={b.name}>
-                                                <div className="db-blocker-top">
-                                                    <strong>{b.name}</strong>
-                                                    <span className="db-blocker-badge">{b.category}</span>
-                                                </div>
-                                                <div className="db-blocker-alt">
-                                                    ↳ Рекомендуемый аналог: <strong>{b.alternative}</strong>
-                                                </div>
-                                                <div className="db-blocker-comment">{b.comment}</div>
-                                            </div>
-                                        ))}
-                                        {(!blockerStats || !blockerStats.blockers?.length) && (
-                                            <p className="empty">
-                                                В сохранённом аудите причин по ПО не обнаружено.
-                                            </p>
-                                        )}
-                                    </div>
-                                </Panel>
-                            </div>
-                            <Panel title="Как пользоваться результатом" className="help-panel">
-                              <details><summary>С чего начать?</summary><p>Настройте требования группы в разделе «Критерии», проверьте правила ПО и загрузите реестр CSV или XLSX. Шаблон доступен в разделе «Рабочие места».</p></details>
-                              <details><summary>Почему одинаковые компьютеры попали в разные волны?</summary><p>Требования к оборудованию, допустимая доля ПО без аналога и исключения для программ задаются отдельно для каждой группы.</p></details>
-                              <details><summary>Меняются ли прошлые аудиты после правки правил?</summary><p>Нет. Обзор показывает предпросмотр по текущим правилам, а сохранённый аудит остаётся снимком результата на момент загрузки.</p></details>
-                              <details><summary>Можно ли сразу переносить все готовые места?</summary><p>Соответствие правилам помогает определить первую волну перехода. Совместимость драйверов, лицензий и рабочих сценариев нужно проверить отдельно.</p></details>
-                              <details><summary>Как связаны ML и волны перехода?</summary><p>Волны определяет аудит по правилам. ML даёт отдельную оценку на синтетически обученной модели и не снимает блокирующие факторы.</p></details>
-                            </Panel>
-                        </>
-                    )}
+                    {page === "assistant" && me && <Assistant owner={me?.id || "current"} fleet={fleet} onAuditChanged={async id => { const response = await apiFetch(`/api/v1/audit/history/${id}`); if (response.ok) { const audit = await response.json(); setFleet(mapServerWorkstations(audit.workstations)); setCurrentSessionId(id); const history = await apiFetch("/api/v1/audit/history"); if(history.ok) setAuditSessions(await history.json()); } }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={upload} uploading={uploading} canEdit={canEdit} onManual={() => setPage("dashboard")}/>}
+                    {page === "dashboard" && <Overview rows={rows} blockers={blockers} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={name => { setDepartmentFocus(name); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (
                         <Workstations
+                            initialDepartment={departmentFocus}
                             rows={rows}
                             c={c}
                             onPick={setSelected}

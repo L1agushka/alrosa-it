@@ -1,0 +1,138 @@
+"""Migration-specific replacement for Sinoniks Requirements19, not a prompt alias."""
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Question(StrictModel):
+    id: str = Field(min_length=1, max_length=48, pattern=r"^[a-z0-9_-]+$")
+    text: str = Field(min_length=1, max_length=400)
+    options: list[str] = Field(default_factory=list, max_length=6)
+
+
+class DiagramNode(StrictModel):
+    id: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9_-]+$")
+    label: str = Field(min_length=1, max_length=160)
+    stage: Literal["current", "checks", "preparation", "target"]
+    state: Literal["known", "proposed", "unknown"]
+
+
+class DiagramEdge(StrictModel):
+    source: str
+    target: str
+    label: str = Field(default="", max_length=120)
+
+
+class MigrationDiagram(StrictModel):
+    layout: Literal["legacy", "migration_path"] = "legacy"
+    title: str = Field(min_length=1, max_length=120)
+    nodes: list[DiagramNode] = Field(min_length=1, max_length=12)
+    edges: list[DiagramEdge] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def valid_references(self):
+        ids = {node.id for node in self.nodes}
+        if len(ids) != len(self.nodes) or any(e.source not in ids or e.target not in ids for e in self.edges):
+            raise ValueError("Diagram IDs must be unique and references must exist")
+        if self.layout == "migration_path":
+            stages = [node.stage for node in self.nodes]
+            if len(self.nodes) != 4 or set(stages) != {"current", "checks", "preparation", "target"}:
+                raise ValueError("Migration path needs exactly one node for each of its four stages")
+            ordered = {node.stage:node.id for node in self.nodes}
+            sequence = [ordered[stage] for stage in ("current", "checks", "preparation", "target")]
+            allowed = set(zip(sequence, sequence[1:]))
+            if any((edge.source, edge.target) not in allowed for edge in self.edges):
+                raise ValueError("Migration path edges must follow the stage order")
+        return self
+
+
+class InventorySelector(StrictModel):
+    department: str | None = Field(default=None, max_length=255)
+    workstation_ids: list[str] = Field(default_factory=list, max_length=200)
+    user_fullname: str | None = Field(default=None, max_length=255)
+
+    @model_validator(mode="after")
+    def needs_scope(self):
+        if not (self.department or self.workstation_ids or self.user_fullname):
+            raise ValueError("Select a department, workstation IDs or an exact employee name")
+        return self
+
+
+class InventoryUpdates(StrictModel):
+    department: str | None = Field(default=None, max_length=255)
+    user_fullname: str | None = Field(default=None, max_length=255)
+    current_os: str | None = Field(default=None, max_length=100)
+    ram_gb: int | None = Field(default=None, ge=0, le=1048576, strict=True)
+    cpu_cores: int | None = Field(default=None, ge=0, le=1048576, strict=True)
+    disk_gb: int | None = Field(default=None, ge=0, le=1048576, strict=True)
+    installed_software: list[str] | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def valid_update(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one field must change")
+        for field in ("department", "ram_gb", "cpu_cores", "disk_gb", "installed_software"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        if self.department is not None and not self.department:
+            raise ValueError("Department cannot be blank")
+        if self.installed_software and any(not name.strip() or len(name) > 255 for name in self.installed_software):
+            raise ValueError("Software names must contain 1–255 characters")
+        return self
+
+
+class InventoryChange(StrictModel):
+    reason: str = Field(min_length=1, max_length=500)
+    selector: InventorySelector
+    updates: InventoryUpdates
+
+
+class MigrationAnswer(StrictModel):
+    message: str = Field(min_length=1, max_length=8000)
+    questions: list[Question] = Field(default_factory=list, max_length=4)
+    facts: list[str] = Field(default_factory=list, max_length=12)
+    unknowns: list[str] = Field(default_factory=list, max_length=12)
+    actions: list[str] = Field(default_factory=list, max_length=12)
+    diagram: MigrationDiagram | None = None
+    changes: list[InventoryChange] = Field(default_factory=list, max_length=5)
+
+
+class ConversationCreate(StrictModel):
+    audit_session_id: int | None = Field(default=None, gt=0)
+    title: str = Field(default="План перехода", min_length=1, max_length=120)
+
+
+class TurnCreate(StrictModel):
+    request_id: UUID
+    message: str = Field(min_length=1, max_length=6000)
+    cloud_task: Literal["plan", "compatibility", "risks"] | None = None
+
+
+class ConversationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    title: str
+    audit_session_id: int | None
+    created_at: datetime
+
+
+class TurnRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    request_id: str
+    status: str
+    prompt: str
+    response: MigrationAnswer | None
+    error_code: str | None
+    created_at: datetime
+    base_audit_id: int | None = None
+    applied_audit_id: int | None = None
+
+
+class ApplyChanges(StrictModel):
+    expected_base_audit_id: int = Field(gt=0)

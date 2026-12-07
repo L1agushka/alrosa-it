@@ -53,6 +53,8 @@ def install_error_handlers(app: FastAPI) -> None:
         request.state.request_id = uuid4().hex
         response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
+        if request.url.path.startswith("/api/v1/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.exception_handler(AuditError)
@@ -91,14 +93,14 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(IntegrityError)
     async def conflict(request: Request, exc: IntegrityError) -> JSONResponse:
-        logger.exception("Database conflict request_id=%s", request.state.request_id)
+        logger.warning("Database conflict request_id=%s", request.state.request_id)
         return error_response(
             request, 409, "data_conflict", "Данные изменились или уже существуют"
         )
 
     @app.exception_handler(SQLAlchemyError)
     async def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
-        logger.exception("Database failure request_id=%s", request.state.request_id)
+        logger.error("Database failure request_id=%s type=%s", request.state.request_id, type(exc).__name__)
         return error_response(
             request,
             503,

@@ -36,3 +36,4 @@ __all__ = [
     "AssessmentBlocker",
 ]
 from .group_policy import GroupPolicy
+from .assistant import Conversation, AssistantTurn, AssistantBudget

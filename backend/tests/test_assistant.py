@@ -1,0 +1,325 @@
+"""Real PostgreSQL and deterministic provider doubles; no paid calls in pytest."""
+from uuid import uuid4
+from decimal import Decimal
+from xml.etree.ElementTree import fromstring
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy import select
+from app.core.config import settings
+from app.core.database import SessionLocal
+from app.core.security import hash_password
+from app.models import User, UserRole
+from app.models.assistant import Conversation, AssistantBudget
+from app.main import app
+from app.schemas.assistant import MigrationAnswer, MigrationDiagram
+from app.integrations.migration_provider import ProviderError, decode_model_json, bounded_response_body
+from app.services.migration_diagram import build_scene, export_drawio
+from app.models import AuditSession
+from app.schemas.assistant import InventoryChange
+from app.services.inventory_edits import propose
+from app.domain.audit import InventoryItem
+
+ANSWER = {
+    "message": "Уточним версии программ. Схема предварительная.",
+    "questions": [{"id":"office", "text":"Какой офис используется?", "options":["Microsoft Office", "Другое"]}],
+    "facts": ["Нужно подготовить переход"], "unknowns": ["Версия офиса"], "actions": ["Сверить рабочие сценарии"],
+    "diagram": {"title":"Переход отдела", "nodes":[
+        {"id":"current", "label":"Текущая среда", "stage":"current", "state":"known"},
+        {"id":"target", "label":"Уточнить целевую ОС", "stage":"target", "state":"unknown"}],
+        "edges":[{"source":"current", "target":"target", "label":"Проверить совместимость"}]},
+}
+
+
+@pytest.fixture
+def assistant(client, monkeypatch):
+    monkeypatch.setattr(settings, "assistant_local_model_enabled", True)
+    monkeypatch.setattr(settings, "assistant_endpoint", "http://127.0.0.1:11434/v1")
+    monkeypatch.setattr(settings, "assistant_api_key", "test-key-never-used")
+    monkeypatch.setattr(settings, "assistant_budget_usd", 1)
+    calls = []
+    def provider(messages):
+        calls.append(messages)
+        return MigrationAnswer.model_validate(ANSWER), {"prompt_tokens":100,"completion_tokens":100}
+    monkeypatch.setattr("app.services.assistant.complete_migration", provider)
+    chat = client.post("/api/v1/assistant/conversations", json={"title":"Test migration"})
+    assert chat.status_code == 201, chat.text
+    id_ = chat.json()["id"]
+    yield client, id_, calls
+    with SessionLocal.begin() as db:
+        row = db.get(Conversation, id_)
+        if row: db.delete(row)
+
+
+def send(client, id_, message="Помоги подготовить переход отдела", request_id=None):
+    return client.post(f"/api/v1/assistant/conversations/{id_}/turns",
+                       json={"request_id":request_id or str(uuid4()),"message":message})
+
+
+def test_dialogue_persists_questions_history_and_diagram(assistant):
+    client, id_, calls = assistant
+    first = send(client, id_)
+    assert first.status_code == 200 and first.json()["status"] == "succeeded", first.text
+    second = send(client, id_, "Используем Office 2019 и макросы")
+    assert second.status_code == 200
+    assert "Уточним версии" in calls[1][-2]["content"]
+    data = client.get(f"/api/v1/assistant/conversations/{id_}").json()
+    assert len(data["turns"]) == 2
+    turn = first.json()["id"]
+    diagram = client.get(f"/api/v1/assistant/conversations/{id_}/diagram/{turn}")
+    assert diagram.status_code == 200 and diagram.json()["scene"]["pages"][0]["boxes"]
+    download = client.get(f"/api/v1/assistant/conversations/{id_}/diagram/{turn}?download=true")
+    assert fromstring(download.text).tag == "mxfile"
+
+
+def test_idempotent_request_never_calls_provider_twice(assistant):
+    client, id_, calls = assistant
+    key = str(uuid4())
+    a, b = send(client, id_, request_id=key), send(client, id_, request_id=key)
+    assert a.json()["id"] == b.json()["id"]
+    assert len(calls) == 1
+    conflict = send(client,id_,message="Другое сообщение",request_id=key)
+    assert conflict.status_code == 409 and len(calls) == 1
+
+
+def test_failed_provider_is_saved_without_fictional_answer(assistant, monkeypatch):
+    client, id_, _ = assistant
+    def fail(messages): raise ProviderError("provider_unavailable")
+    monkeypatch.setattr("app.services.assistant.complete_migration", fail)
+    result = send(client, id_).json()
+    assert result["status"] == "failed" and result["response"] is None
+    assert result["error_code"] == "provider_unavailable"
+
+
+def test_cloud_endpoint_uses_offline_mode_without_sending_sensitive_text(assistant, monkeypatch):
+    client, id_, calls = assistant
+    monkeypatch.setattr(settings, "assistant_endpoint", "https://polza.ai/api/v1")
+    response = send(client, id_, "Секретное имя сотрудника Иван Петров")
+    assert response.status_code == 200 and not calls
+    assert response.json()["response"]["diagram"]
+    from app.integrations.migration_provider import complete_migration
+    with pytest.raises(ProviderError, match="model_endpoint_forbidden"):
+        complete_migration([{"role": "user", "content": "private"}])
+
+
+def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeypatch):
+    client, chat_id, _, _ = editable
+    monkeypatch.setattr(settings, 'assistant_cloud_aggregate_enabled', True)
+    monkeypatch.setattr(settings, 'assistant_endpoint', 'https://polza.ai/api/v1')
+    captured = []
+    from app.integrations.migration_provider import CloudBrief, cloud_messages
+    def provider(brief):
+        assert isinstance(brief, CloudBrief)
+        captured.extend(cloud_messages(brief))
+        return MigrationAnswer.model_validate(ANSWER), {}
+    monkeypatch.setattr('app.services.assistant.complete_migration', provider)
+    path = f'/api/v1/assistant/conversations/{chat_id}/turns'
+    response = client.post(path, json={'request_id': str(uuid4()), 'cloud_task': 'plan',
+        'message': 'PRIVATE-EMPLOYEE SECRET-DEVICE secret-register.csv'})
+    assert response.status_code == 200 and response.json()['status'] == 'succeeded'
+    payload = str(captured)
+    for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
+        assert private not in payload
+    assert 'сводка недоступна' in payload
+    assert response.json()['response']['changes'] == []
+
+
+def test_durable_budget_reservation_blocks_calls(assistant, monkeypatch):
+    client, id_, calls = assistant
+    monkeypatch.setattr(settings, "assistant_budget_usd", 0.00000001)
+    response = send(client, id_)
+    assert response.status_code == 429 and not calls
+
+
+def test_conversations_and_diagrams_are_private_even_from_other_admin(assistant):
+    client, id_, calls = assistant
+    with SessionLocal.begin() as db:
+        user = User(email=uuid4().hex+"@example.test", full_name="Another admin", role=UserRole.admin,
+                    hashed_password=hash_password("test-secret"), is_active=True)
+        db.add(user); db.flush(); user_id, email = user.id, user.email
+    try:
+        with TestClient(app) as other:
+            token = other.post('/api/v1/auth/token',data={"username":email,"password":"test-secret"}).json()['access_token']
+            other.headers['Authorization'] = 'Bearer '+token
+            assert other.get(f'/api/v1/assistant/conversations/{id_}').status_code == 404
+            assert send(other,id_).status_code == 404
+            assert all(row['id'] != id_ for row in other.get('/api/v1/assistant/conversations').json())
+            assert not calls
+    finally:
+        with SessionLocal.begin() as db: db.delete(db.get(User,user_id))
+
+
+@pytest.mark.parametrize("raw", ['{"a":1,"a":2}', '{"a":NaN}', '[]', '{"a":"\\u0000"}'])
+def test_reused_json_decoder_rejects_ambiguous_data(raw):
+    with pytest.raises(ProviderError): decode_model_json(raw)
+
+
+def test_reused_bounded_transport_rejects_oversized_body():
+    with pytest.raises(ProviderError):
+        bounded_response_body(httpx.Response(200, content=b'x'*(2*1024*1024+1)))
+
+
+def test_diagram_contract_rejects_broken_references_and_escapes_xml():
+    bad = {**ANSWER['diagram'], "edges":[{"source":"missing","target":"target"}]}
+    with pytest.raises(ValidationError): MigrationDiagram.model_validate(bad)
+    diagram = MigrationDiagram.model_validate(ANSWER['diagram'])
+    diagram.nodes[0].label = '<script>alert("x")</script>'
+    xml = export_drawio(diagram)
+    assert '<script>' not in xml and '&lt;script&gt;' in xml
+    assert build_scene(diagram)['pages'][0]['width'] == 864
+
+
+@pytest.fixture
+def editable(assistant, monkeypatch):
+    client, id_, calls = assistant
+    group = 'test-edit-' + uuid4().hex
+    csv = ('workstation_id,department,ram_gb,cpu_cores,disk_gb,installed_software\n'
+           + f'EDIT-1,{group},8,4,120,Unknown\nEDIT-2,{group},8,4,120,Unknown\n')
+    audit = client.post('/api/v1/audit/upload', files={'file':('assistant_edit_test.csv',csv)}).json()
+    attached = client.put(f'/api/v1/assistant/conversations/{id_}/audit',json={'expected_base_audit_id':audit['id']})
+    assert attached.status_code == 200
+    monkeypatch.setattr(settings, "assistant_local_model_enabled", False)
+    turn = send(client,id_,f'Установи ОЗУ 16 ГБ для подразделения "{group}"').json()
+    assert turn['status'] == 'succeeded', turn
+    assert not calls
+    yield client,id_,audit['id'],turn['id']
+    with SessionLocal.begin() as db:
+        # Conversation cleanup belongs to the outer fixture. Detach references first.
+        from app.models.assistant import AssistantTurn
+        for item in db.scalars(select(AssistantTurn).where(AssistantTurn.conversation_id == id_)):
+            item.base_audit_id = item.applied_audit_id = None
+        chat = db.get(Conversation,id_)
+        chat.audit_session_id = None
+        db.flush()
+        for row in db.scalars(select(AuditSession).where(AuditSession.filename.in_(['assistant_edit_test.csv','assistant_'+turn['id'][:8]+'.csv']))):
+            db.delete(row)
+        from app.models import GroupPolicy
+        policy = db.scalar(select(GroupPolicy).where(GroupPolicy.group_name == group))
+        if policy: db.delete(policy)
+
+
+def test_prompt_edit_preview_apply_and_idempotency(editable):
+    client,id_,base,turn = editable
+    before = client.get(f'/api/v1/audit/history/{base}').json()
+    assert all(row['ram_gb'] == 8 for row in before['workstations'])
+    path=f'/api/v1/assistant/conversations/{id_}/changes/{turn}'
+    preview = client.get(path).json()
+    assert preview['affected_rows'] == 2
+    assert preview['sample'][0]['fields'] == [{'field':'ram_gb','before':8,'after':16}]
+    result = client.post(path,json={'expected_base_audit_id':base})
+    assert result.status_code == 200,result.text
+    new_id=result.json()['audit_id']
+    assert new_id != base
+    assert all(row['ram_gb'] == 16 for row in client.get(f'/api/v1/audit/history/{new_id}').json()['workstations'])
+    assert all(row['ram_gb'] == 8 for row in client.get(f'/api/v1/audit/history/{base}').json()['workstations'])
+    scene = client.get(f'/api/v1/assistant/conversations/{id_}/diagram/{turn}').json()['scene']
+    source = next(box for box in scene['pages'][0]['boxes'] if box['id'] == 'body:inventory')
+    assert f'№{base}' in source['text']
+    assert scene['pages'][0]['id'] == 'migration-map'
+    again=client.post(path,json={'expected_base_audit_id':base})
+    assert again.json()['audit_id'] == new_id
+    assert again.json()['already_applied'] is True
+
+
+def test_apply_failure_rolls_back_new_audit(editable,monkeypatch):
+    client,id_,base,turn=editable
+    from app.repositories.assistant import AssistantRepository
+    def fail(*args): raise RuntimeError('simulated binding failure')
+    monkeypatch.setattr(AssistantRepository,'bind_applied',fail)
+    with TestClient(app,raise_server_exceptions=False) as http:
+        response=http.post(f'/api/v1/assistant/conversations/{id_}/changes/{turn}',
+            headers=dict(client.headers),json={'expected_base_audit_id':base})
+    assert response.status_code == 500
+    with SessionLocal() as db:
+        assert db.scalar(select(AuditSession).where(AuditSession.filename == 'assistant_'+turn[:8]+'.csv')) is None
+        assert db.get(Conversation,id_).audit_session_id == base
+
+
+def test_stale_prompt_edit_is_rejected(editable):
+    client,id_,base,turn=editable
+    response=client.post(f'/api/v1/assistant/conversations/{id_}/changes/{turn}',json={'expected_base_audit_id':base+1})
+    assert response.status_code == 409
+
+
+def test_other_viewer_cannot_read_registry_or_derived_statistics(editable):
+    _, _, audit_id, _ = editable
+    email = f"{uuid4().hex}@example.test"
+    with SessionLocal.begin() as db:
+        user = User(email=email, full_name="Viewer", role=UserRole.viewer,
+                    hashed_password=hash_password("test-secret"), is_active=True)
+        db.add(user)
+        db.flush()
+        user_id = user.id
+    try:
+        with TestClient(app) as other:
+            token = other.post('/api/v1/auth/token', data={'username': email, 'password': 'test-secret'}).json()['access_token']
+            other.headers['Authorization'] = 'Bearer ' + token
+            for path in (f'/audit/history/{audit_id}', f'/stats/summary?session_id={audit_id}'):
+                response = other.get('/api/v1' + path)
+                assert response.status_code == 404
+                assert response.headers['Cache-Control'] == 'no-store'
+            assert other.get('/api/v1/audit/history').json() == []
+            assert other.get('/api/v1/audit/latest').json() is None
+    finally:
+        with SessionLocal.begin() as db:
+            db.delete(db.get(User, user_id))
+
+
+def test_prompt_edit_does_not_allow_arbitrary_fields_or_unknown_ids():
+    with pytest.raises(ValidationError):
+        InventoryChange.model_validate({'reason':'x','selector':{'department':'Office'},'updates':{'role':'admin'}})
+    change=InventoryChange.model_validate({'reason':'x','selector':{'workstation_ids':['MISSING']},'updates':{'ram_gb':16}})
+    from app.domain.errors import AuditError
+    with pytest.raises(AuditError,match='номера'):
+        propose((InventoryItem('WS','Office',8,4,120,()),),[change])
+
+
+def test_migration_path_is_ordered_and_exports_grouped_nodes():
+    diagram=MigrationDiagram.model_validate({
+        'layout':'migration_path','title':'Переход отдела',
+        'nodes':[{'id':stage,'label':label,'stage':stage,'state':'proposed'} for stage,label in (
+            ('current','Windows и текущий офис'),('checks','Проверить форматы и макросы'),
+            ('preparation','Подготовить замену ПО'),('target','Astra Linux и Р7-Офис'))],
+        'edges':[],
+    })
+    scene=build_scene(diagram)['pages'][0]
+    assert scene['width']==480 and len(scene['edges'])==3
+    assert all(edge['points'][0][0] == edge['points'][1][0] for edge in scene['edges'])
+    xml=fromstring(export_drawio(diagram))
+    cells={cell.attrib['id']:cell for cell in xml.iter('mxCell')}
+    assert cells['title:current'].attrib['parent']=='node:current'
+    assert cells['edge:0'].attrib['source']=='node:current'
+    bad=diagram.model_dump()
+    bad['edges']=[{'source':'target','target':'current'}]
+    with pytest.raises(ValidationError): MigrationDiagram.model_validate(bad)
+
+
+def test_infographic_uses_audit_counts_and_exports_all_views():
+    diagram = MigrationDiagram.model_validate(ANSWER['diagram'])
+    context = {'audit_id': 42, 'distribution': [
+        {'department': 'Инженеры', 'status': 'ready', 'count': 3},
+        {'department': 'Инженеры', 'status': 'blocked', 'count': 7},
+        {'department': 'Офис', 'status': 'upgrade_required', 'count': 5},
+        {'department': 'Офис', 'status': 'unassessed', 'count': 1}],
+        'obstacles': [{'reason': 'CAD требует проверки', 'workstations': 7}]}
+    scene = build_scene(diagram, context)
+    assert len(scene['pages']) == 5
+    route = {box['id']: box for box in scene['pages'][0]['boxes']}
+    assert route['title:inventory']['text'] == 'Реестр · 16 мест'
+    assert route['title:blocked']['text'] == '7 мест'
+    assert len(scene['pages'][0]['edges']) == 10
+    queue = {box['id']: box for box in scene['pages'][1]['boxes']}
+    assert '16 рабочих мест' in queue['source']['text']
+    assert queue['count:blocked']['text'] == '7'
+    assert queue['count:unassessed']['text'] == '1'
+    assert queue['bar:blocked']['width'] == 424 * 7 / 16
+    obstacles = {box['id']: box for box in scene['pages'][2]['boxes']}
+    assert obstacles['affected:0']['text'] == '7 мест'
+    for page in scene['pages']:
+        assert len({box['id'] for box in page['boxes']}) == len(page['boxes'])
+        assert all(box['x'] + box['width'] <= page['width'] for box in page['boxes'])
+        assert all(box['y'] + box['height'] <= page['height'] for box in page['boxes'])
+    exported = fromstring(export_drawio(diagram, context))
+    assert len(exported.findall('diagram')) == 5
+    assert exported.find('diagram/mxGraphModel').attrib['pageWidth'] == '960'

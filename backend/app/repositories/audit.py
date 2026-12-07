@@ -221,15 +221,18 @@ class AuditRepository:
                     self.db.execute(insert(table), values[offset : offset + BATCH_SIZE])
         return audit
 
-    def history(self) -> list[AuditSessionListItem]:
+    def history(self, owner_id: int | None = None) -> list[AuditSessionListItem]:
+        statement = select(AuditSession)
+        if owner_id is not None:
+            statement = statement.where(AuditSession.created_by == owner_id)
         rows = self.db.scalars(
-            select(AuditSession).order_by(
+            statement.order_by(
                 AuditSession.created_at.desc(), AuditSession.id.desc()
             )
         )
         return [AuditSessionListItem.model_validate(row) for row in rows]
 
-    def read(self, session_id: int | None = None) -> AuditSessionRead | None:
+    def read(self, session_id: int | None = None, *, owner_id: int | None = None) -> AuditSessionRead | None:
         statement = select(AuditSession).options(
             joinedload(AuditSession.target_os),
             selectinload(AuditSession.workstations)
@@ -237,6 +240,8 @@ class AuditRepository:
             .selectinload(Assessment.blockers),
             raiseload("*"),
         )
+        if owner_id is not None:
+            statement = statement.where(AuditSession.created_by == owner_id)
         if session_id is None:
             statement = statement.order_by(
                 AuditSession.created_at.desc(), AuditSession.id.desc()

@@ -38,7 +38,7 @@ def parse_inventory(command: ImportAudit) -> tuple[InventoryItem, ...]:
         raise AuditError("invalid_inventory", str(exc)) from exc
     for column, limit in (("user_fullname", 255), ("current_os", 100)):
         frame[column] = (
-            frame[column].fillna("").astype(str).str.strip() if column in frame else ""
+            frame[column].astype("string").fillna("").str.strip() if column in frame else ""
         )
         invalid = frame[column].str.len() > limit
         if invalid.any():
@@ -47,7 +47,7 @@ def parse_inventory(command: ImportAudit) -> tuple[InventoryItem, ...]:
                 "invalid_inventory",
                 f"{column}: не больше {limit} символов (строка {line})",
             )
-    frame["installed_software"] = frame["installed_software"].fillna("").astype(str)
+    frame["installed_software"] = frame["installed_software"].astype("string").fillna("")
     return tuple(
         InventoryItem(
             workstation_id=str(row.workstation_id),
@@ -91,52 +91,56 @@ class AuditService:
 
     def import_audit(self, command: ImportAudit) -> AuditUploadResponse:
         items = parse_inventory(command)
-        with self.uow as work:
-            context = work.audits.load_context(
-                command.target_os, {item.department for item in items}
+        with self.uow:
+            return self.stage_import(command, items)
+
+    def stage_import(self, command: ImportAudit, items: tuple[InventoryItem, ...]) -> AuditUploadResponse:
+        """Stage inside a caller-owned transaction when composing use cases."""
+        context = self.uow.audits.load_context(
+            command.target_os, {item.department for item in items}
+        )
+        results = tuple(
+            evaluate(
+                item,
+                context.target,
+                context.policies[item.department],
+                context.catalog,
             )
-            results = tuple(
-                evaluate(
-                    item,
-                    context.target,
-                    context.policies[item.department],
-                    context.catalog,
-                )
-                for item in items
-            )
-            summary = AuditSessionSummary(
-                total=len(results),
-                ready=sum(r.status == "ready" for r in results),
-                upgrade_required=sum(r.status == "upgrade_required" for r in results),
-                blocked=sum(r.status == "blocked" for r in results),
-                waves={
-                    f"wave_{wave}": sum(r.wave == wave for r in results)
-                    for wave in (1, 2, 3)
-                },
-            )
-            audit = work.audits.save(
-                command.filename, command.creator_id, context, results, summary
-            )
-            # Validate and detach before commit: projection failures must roll back.
-            response = AuditUploadResponse(
-                id=audit.id,
-                session_id=audit.id,
-                filename=audit.filename,
-                target_os=context.target.name,
-                created_at=audit.created_at,
-                summary=summary,
-                workstations=[upload_projection(r) for r in results],
-            )
+            for item in items
+        )
+        summary = AuditSessionSummary(
+            total=len(results),
+            ready=sum(r.status == "ready" for r in results),
+            upgrade_required=sum(r.status == "upgrade_required" for r in results),
+            blocked=sum(r.status == "blocked" for r in results),
+            waves={
+                f"wave_{wave}": sum(r.wave == wave for r in results)
+                for wave in (1, 2, 3)
+            },
+        )
+        audit = self.uow.audits.save(
+            command.filename, command.creator_id, context, results, summary
+        )
+        # Validate and detach before commit: projection failures must roll back.
+        response = AuditUploadResponse(
+            id=audit.id,
+            session_id=audit.id,
+            filename=audit.filename,
+            target_os=context.target.name,
+            created_at=audit.created_at,
+            summary=summary,
+            workstations=[upload_projection(r) for r in results],
+        )
         return response
 
-    def latest(self) -> AuditSessionRead | None:
-        return self.uow.audits.read()
+    def latest(self, owner_id: int | None = None) -> AuditSessionRead | None:
+        return self.uow.audits.read(owner_id=owner_id)
 
-    def history(self) -> list[AuditSessionListItem]:
-        return self.uow.audits.history()
+    def history(self, owner_id: int | None = None) -> list[AuditSessionListItem]:
+        return self.uow.audits.history(owner_id)
 
-    def get(self, session_id: int) -> AuditSessionRead:
-        result = self.uow.audits.read(session_id)
+    def get(self, session_id: int, owner_id: int | None = None) -> AuditSessionRead:
+        result = self.uow.audits.read(session_id, owner_id=owner_id)
         if result is None:
             raise AuditError("audit_not_found", "Сессия аудита не найдена", 404)
         return result

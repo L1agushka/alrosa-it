@@ -23,6 +23,9 @@ services:
     build:
       context: ./backend
     container_name: alrosa_audit_backend
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
       DATABASE_URL: postgresql+psycopg://audit_user:audit_password@db:5432/alrosa_audit
     depends_on:
@@ -47,7 +50,7 @@ services:
     container_name: alrosa_audit_frontend
     # Наружу смотрит ТОЛЬКО один стандартный HTTP-порт
     ports:
-      - "80:80"
+      - "127.0.0.1:80:80"
     depends_on:
       backend:
         condition: service_healthy

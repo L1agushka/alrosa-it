@@ -51,15 +51,15 @@ def upload_audit_file(
 
 
 @router.get("/latest", response_model=AuditSessionRead | None)
-def get_latest_audit(service: Service, _: Viewer) -> AuditSessionRead | None:
-    return service.latest()
+def get_latest_audit(service: Service, current: Viewer) -> AuditSessionRead | None:
+    return service.latest(None if current.role.value == "admin" else current.id)
 
 
 @router.get("/history", response_model=list[AuditSessionListItem])
-def get_audit_history(service: Service, _: Viewer) -> list[AuditSessionListItem]:
-    return service.history()
+def get_audit_history(service: Service, current: Viewer) -> list[AuditSessionListItem]:
+    return service.history(None if current.role.value == "admin" else current.id)
 
 
 @router.get("/history/{session_id}", response_model=AuditSessionRead)
-def get_audit_session(session_id: int, service: Service, _: Viewer) -> AuditSessionRead:
-    return service.get(session_id)
+def get_audit_session(session_id: int, service: Service, current: Viewer) -> AuditSessionRead:
+    return service.get(session_id, None if current.role.value == "admin" else current.id)
