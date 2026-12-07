@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import Icon from './Icon';
 import Mosaic from './Mosaic';
+import AuditComparison from './AuditComparison';
 
-export default function Overview({ rows, blockers, audit, history, rechecking, onRecheck, onSelectAudit, onDepartment, onReport, onCriteria, onUpload, canEdit, loading, scanKey, onPick }) {
+export default function Overview({ rows, blockers, audit, history, rechecking, onRecheck, onSelectAudit, onDepartment, onReason, onReport, onCriteria, onUpload, canEdit, loading, scanKey, onPick }) {
   const departments = useMemo(() => {
     const map = new Map();
     rows.forEach(row => {
@@ -42,14 +43,15 @@ export default function Overview({ rows, blockers, audit, history, rechecking, o
       </select></label>
       {canEdit && <button className="ghost-btn" onClick={onRecheck} disabled={rechecking}>{rechecking ? 'Проверяем реестр…' : 'Проверить по актуальным правилам'}</button>}
     </div>
+    {previous && <AuditComparison key={audit.id} audit={audit} rows={rows} onPick={onPick}/>}
     <div className="overview-columns">
-      <section className="department-section"><h3>Подразделения</h3><div className="department-table"><div className="department-table-head"><span>Подразделение</span><span>Соответствуют</span><span>Подготовка / ограничения</span></div>
+      <section className="department-section"><h3>Подразделения</h3><div className="department-table"><div className="department-table-head"><span>Подразделение</span><span>Готовы</span><span>Подготовка / блокировка</span></div>
         {departments.map(group => <button className="department-row" key={group.name} onClick={() => onDepartment(group.name)}><span className="department-name">{group.name}<small>{group.total} рабочих мест</small></span><span className="department-ready">{group.ready}<small>из {group.total}</small><span className="readiness-track" aria-hidden="true"><i style={{width:`${group.ready / group.total * 100}%`}}/></span></span><span className="department-issues"><span>{group.prepare} / {group.blocked}</span><Icon name="arrow"/></span></button>)}
       </div></section>
       <section className="obstacles-section"><h3>Что требует внимания</h3><p className="muted">Число рабочих мест с замечаниями каждого типа.</p><div className="obstacle-list">{blockers.length ? blockers.map(([type, value]) => <div className="obstacle-row" key={type}><div><strong>{type}</strong><p>{value.fix}</p></div><span>{value.count}<small>мест</small></span></div>) : <p className="empty">В сохранённой проверке замечаний нет. Подтвердите рабочие сценарии перед переходом.</p>}</div><button className="text-button" onClick={onCriteria}>Проверить критерии групп<Icon name="arrow"/></button></section>
     </div>
     {frequentSoftware.length > 0 && <section className="department-section audit-common-issues"><h3>Частые замечания по ПО</h3>
-      {frequentSoftware.map(([reason, count]) => <div className="obstacle-row" key={reason}><p>{reason}</p><span>{count}<small>мест</small></span></div>)}
+      {frequentSoftware.map(([reason, count]) => <button type="button" className="obstacle-row" key={reason} onClick={() => onReason(reason)}><span className="audit-reason-label">{reason}</span><span>{count}<small>мест <Icon name="arrow"/></small></span></button>)}
     </section>}
     <details className="fleet-map"><summary>Карта рабочих мест<span>{rows.length} мест</span></summary><Mosaic rows={rows} scanKey={scanKey} focus={null} onPick={onPick}/></details>
   </div>;

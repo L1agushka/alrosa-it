@@ -210,4 +210,22 @@ textarea { resize:vertical; }
 .audit-history-controls label { display:grid; gap:4px; min-width:0; max-width:100%; color:var(--muted); }
 .audit-history-controls select { width:min(380px,100%); min-width:0; }
 .audit-common-issues { margin:24px 0; }
-.audit-common-issues p { margin:0; overflow-wrap:anywhere; }
+.audit-common-issues button { width:100%; border:0; border-top:1px solid var(--line); border-radius:0; background:none; color:inherit; align-items:center; }
+.audit-common-issues button:hover { background:var(--panel); }
+.audit-common-issues .audit-reason-label { text-align:left; font-size:14px; overflow-wrap:anywhere; }
+.audit-common-issues svg { width:14px; height:14px; vertical-align:middle; }
+.audit-comparison { margin:0 0 32px; }
+.comparison-content { padding:0 0 16px; }
+.comparison-filters { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+.comparison-filters label { display:grid; gap:4px; min-width:0; max-width:100%; }
+.comparison-filters .search { min-width:0; width:100%; }
+.comparison-list { list-style:none; margin:16px 0 0; padding:0; }
+.comparison-item { display:grid; grid-template-columns:minmax(130px,1fr) minmax(0,2fr) auto; gap:8px 16px; align-items:start; border-top:1px solid var(--line); padding:16px 0; overflow-wrap:anywhere; }
+.comparison-item small { display:block; color:var(--muted); margin-top:4px; }
+.comparison-reasons { grid-column:1/-1; }
+.comparison-reasons summary { min-height:44px; display:list-item; color:var(--ice); padding:10px 0; }
+.comparison-reasons>div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.comparison-reasons h4 { margin:0; }
+.comparison-reasons ul { padding-left:20px; }
+.comparison-pagination { display:flex; align-items:center; gap:12px; }
+@media(max-width:760px) { .comparison-item,.comparison-reasons>div { grid-template-columns:minmax(0,1fr); } }

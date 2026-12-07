@@ -206,7 +206,7 @@ function App() {
     const [navOpen, setNavOpen] = useState(false);
     const [dataLoading, setDataLoading] = useState(true);
     const [uploading, setUploading] = useState(false);
-    const [departmentFocus, setDepartmentFocus] = useState("");
+    const [stationFilter, setStationFilter] = useState({});
 
     /* ─────────── загрузка при старте ─────────── */
     useEffect(() => {
@@ -488,7 +488,7 @@ function App() {
                             key={i.id}
                             aria-current={page === i.id ? "page" : undefined}
                             className={`nav-item ${page === i.id ? "active" : ""}`}
-                            onClick={() => { setPage(i.id); setNavOpen(false); }}
+                            onClick={() => { if (i.id === "workstations") setStationFilter({}); setPage(i.id); setNavOpen(false); }}
                         >
                             <Icon name={i.icon} className="nav-icon"/>
                             <span>{i.title}</span>
@@ -529,11 +529,13 @@ function App() {
                 <div className="page" key={page}>
                     {error && <div className="error" role="alert">{error}</div>}
                     {page === "assistant" && me && <Assistant owner={me.id} fleet={fleet} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={upload} uploading={uploading} canEdit={canEdit}/>}
-                    {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={name => { setDepartmentFocus(name); setPage("workstations"); }}/>}
+                    {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={department => { setStationFilter({department}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (
                         <Workstations
-                            initialDepartment={departmentFocus}
+                            key={JSON.stringify(stationFilter)}
+                            initialDepartment={stationFilter.department}
+                            initialReason={stationFilter.reason}
                             rows={rows}
                             onPick={setSelected}
                             onUpload={upload}

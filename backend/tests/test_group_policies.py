@@ -65,6 +65,20 @@ def test_same_software_different_groups_and_history(client, groups):
         assert source.rule_basis['policies'][groups[1]]['min_ram'] is None
         assert new.rule_basis['policies'][groups[1]]['min_ram'] == 32
     assert [w['wave'] for w in repeated.json()['workstations']] == [3, 2]
+    comparison = client.post(f'/api/v1/audit/history/{repeated.json()["id"]}/comparison', json={})
+    assert comparison.status_code == 200, comparison.text
+    changes = comparison.json()
+    assert changes['source_id'] == report['id']
+    assert changes['counts'] == {'worse': 1, 'improved': 0, 'added': 0, 'removed': 0, 'details': 0}
+    assert changes['unchanged'] == 1
+    changed = changes['rows'][0]
+    assert changed['workstation_id'] == 'WS-1'
+    assert changed['status_before'] == 'ready' and changed['status_after'] == 'upgrade_required'
+    assert changed['reasons_after'] == ['ОЗУ: 8 (требуется 32)']
+    assert 'user_fullname' not in changed
+    filtered = client.post(comparison.request.url, json={'search': groups[0]}).json()
+    assert filtered['matching'] == 0 and filtered['counts']['worse'] == 1
+    assert client.post(f'/api/v1/audit/history/{report["id"]}/comparison', json={}).status_code == 404
 
 
 def test_independent_thresholds_and_zero_weight(client, groups):

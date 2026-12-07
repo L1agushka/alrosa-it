@@ -25,24 +25,27 @@ function Card({ w, i, onPick }) {
   );
 }
 
-export default function Workstations({ rows, onPick, onUpload, error, canEdit, initialDepartment = '' }) {
+export default function Workstations({ rows, onPick, onUpload, error, canEdit, initialDepartment = '', initialReason = '' }) {
   const [q, setQ] = useState("");
   const [st, setSt] = useState("");
   const [dept, setDept] = useState(initialDepartment);
+  const [reason, setReason] = useState(initialReason);
   const [sort, setSort] = useState("id");
   const [limit, setLimit] = useState(24);
 
   const depts = useMemo(() => [...new Set(rows.map((r) => r.department))].sort(), [rows]);
   const list = useMemo(() => {
     const t = q.toLowerCase();
-    const f = rows.filter((r) => (!st || r.status === st) && (!dept || r.department === dept) && [r.id, r.user, r.department].some((x) => x.toLowerCase().includes(t)));
+    const f = rows.filter((r) => (!st || r.status === st) && (!dept || r.department === dept)
+      && (!reason || r.blockers.some(issue => issue.type === 'ПО' && issue.text === reason))
+      && [r.id, r.user, r.department].some((x) => x.toLowerCase().includes(t)));
     if (sort === "status") f.sort((a, b) => order[a.status] - order[b.status] || a.id.localeCompare(b.id));
     if (sort === "issues") f.sort((a, b) => b.blockers.length - a.blockers.length);
     if (sort === "id") f.sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true}));
     return f;
-  }, [rows, q, st, dept, sort]);
+  }, [rows, q, st, dept, reason, sort]);
 
-  const reset = () => { setQ(""); setSt(""); setDept(""); };
+  const reset = () => { setQ(""); setSt(""); setDept(""); setReason(""); setLimit(24); };
   const count = (s) => rows.filter((r) => r.status === s).length;
   const set = (fn) => (e) => { fn(e.target.value); setLimit(24); };
 
@@ -70,6 +73,7 @@ export default function Workstations({ rows, onPick, onUpload, error, canEdit, i
       </div>
 
       {error && <div className="error">{error}. Скачайте шаблон и сверьте названия колонок.</div>}
+      {reason && <div className="preview-context"><span>{reason}</span><button type="button" className="text-button" onClick={() => { setReason(''); setLimit(24); }}>Снять фильтр по замечанию</button></div>}
       <div className="ws-count">Найдено <strong>{list.length}</strong> из {rows.length}</div>
 
       {list.length ? (

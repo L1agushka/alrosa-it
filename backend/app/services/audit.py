@@ -12,6 +12,8 @@ from ..schemas.audit import (
     AuditUploadResponse,
     WorkstationUploadResult,
 )
+from ..schemas.audit_comparison import AuditComparison, ComparisonFilter
+from .audit_comparison import compare_audits
 from .parser import ParserError, parse_audit_file
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -147,6 +149,13 @@ class AuditService:
 
     def latest(self, owner_id: int | None = None) -> AuditSessionRead | None:
         return self.uow.audits.read(owner_id=owner_id)
+
+    def compare(self, audit_id: int, owner_id: int | None, *, kind: ComparisonFilter, search: str, offset: int, limit: int) -> AuditComparison:
+        audit = self.get(audit_id, owner_id)
+        if audit.source_audit_id is None:
+            raise AuditError("comparison_unavailable", "У этой проверки нет исходного результата", 404)
+        source = self.get(audit.source_audit_id, owner_id)
+        return compare_audits(audit, source, kind=kind, search=search, offset=offset, limit=limit)
 
     def history(self, owner_id: int | None = None) -> list[AuditSessionListItem]:
         return self.uow.audits.history(owner_id)
