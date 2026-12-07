@@ -40,7 +40,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="ALROSA IT Migration Audit API",
+    title="Migration Desk API",
     version="1.0.0",
     description="Сервис аудита готовности АРМ к миграции на отечественное ПО",
     lifespan=lifespan,

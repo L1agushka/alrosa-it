@@ -40,7 +40,7 @@ function ShowcaseEntry({ onLogin }) {
         <main className="login-page">
             <section className="login-content" aria-labelledby="showcase-title">
                 <header className="login-heading">
-                    <h1 id="showcase-title">Попробуйте ALROSA IT</h1>
+                    <h1 id="showcase-title">Попробуйте Migration Desk</h1>
                     <p>Откройте учебный реестр. Посмотрите, какие рабочие места готовы к переходу, или попросите ассистента собрать план.</p>
                 </header>
                 <div className="login-form" aria-busy={pending}>
@@ -151,7 +151,7 @@ export default function LoginScreen({ onLogin }) {
             <section className="login-content" aria-labelledby="login-title">
                 <header className="login-heading">
                     <h1 id="login-title" tabIndex={-1} ref={heading}>
-                        {registering ? "Создайте учётную запись" : "Вход в ALROSA IT"}
+                        {registering ? "Создайте учётную запись" : "Вход в Migration Desk"}
                     </h1>
                     <p>{registering
                         ? "Приглашение привязано к рабочей почте, которую указал администратор."

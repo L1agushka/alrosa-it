@@ -213,7 +213,7 @@ def build_migration_map(context: dict) -> dict:
 
 
 def export_drawio(diagram: MigrationDiagram, context: dict | None = None) -> str:
-    root = Element("mxfile", host="ALROSA IT")
+    root = Element("mxfile", host="Migration Desk")
     for scene in build_scene(diagram, context)["pages"]:
         export_page(root, scene)
     return tostring(root, encoding="unicode")

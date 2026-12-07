@@ -1,4 +1,4 @@
-# ALROSA IT — Backend
+# Migration Desk — Backend
 
 Серверная часть сервиса оценки готовности рабочих мест к переходу
 на отечественное ПО (Astra Linux, РЕД ОС, Альт, Rosa).

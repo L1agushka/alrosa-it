@@ -482,7 +482,7 @@ function App() {
                         <path d="M4 12h24M11 12l5 18 5-18M11 12l5-10 5 10" />
                     </svg>
                     <div>
-                        <div className="brand-title">ALROSA IT</div>
+                        <div className="brand-title">Migration Desk</div>
                         <div className="brand-subtitle">Центр миграции</div>
                     </div>
                 </div>
