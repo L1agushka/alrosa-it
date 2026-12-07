@@ -79,7 +79,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
   const [error, setError] = useState('');
   const [revision, setRevision] = useState('');
   const [mobileView, setMobileView] = useState('dialogue');
-  const [attachAudit, setAttachAudit] = useState(Boolean(currentSessionId));
+  const [attachAudit, setAttachAudit] = useState(false);
   const [context, setContext] = useState(null);
   const [register, setRegister] = useState({audit_id:null,rows:[]});
   const [sideView, setSideView] = useState('inventory');
@@ -155,7 +155,7 @@ export default function Assistant({ owner, fleet = [], onAuditChanged, currentSe
     if (busy) return;
     activeRef.current = null; setActive(null); setTurns([]); setContext(null); setError('');
     setRevision(''); setMobileView('dialogue'); sessionStorage.removeItem(storageKey);
-    setAttachAudit(Boolean(currentSessionId)); composer.current?.focus();
+    setAttachAudit(false); composer.current?.focus();
   };
 
   const send = async (text, cloudTask = null) => {
