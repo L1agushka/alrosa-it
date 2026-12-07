@@ -76,6 +76,8 @@ docker compose up -d --build --wait
 
 ## Воспроизводимая демонстрация
 
+Для защиты с QR-кодом поднимите [отдельный гостевой стенд](docs/SHOWCASE.md). Посетитель открывает личную копию учебного реестра по одной кнопке, без почты и пароля.
+
 ~~~sh
 docker compose cp scripts backend:/app/scripts
 docker compose exec backend python scripts/demo.py --base-url http://localhost:8000

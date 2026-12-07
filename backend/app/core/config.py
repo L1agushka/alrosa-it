@@ -17,7 +17,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    deployment_mode: Literal["demo", "production"] = "production"
+    deployment_mode: Literal["demo", "production", "showcase"] = "production"
+    showcase_guest_limit: int = Field(default=200, ge=1, le=500)
 
     # БД
     database_url: str = Field(

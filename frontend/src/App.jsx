@@ -534,7 +534,7 @@ function App() {
 
                 <div className="page" key={page}>
                     {error && <div className="error" role="alert">{error}</div>}
-                    {page === "assistant" && me && <Assistant owner={me.id} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
+                    {page === "assistant" && me && <Assistant owner={me.id} showcase={me.showcase} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
                     {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={department => { setStationFilter({department}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (

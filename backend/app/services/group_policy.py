@@ -1,6 +1,7 @@
 from copy import deepcopy
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert
+from ..core.config import settings
 from ..models.group_policy import GroupPolicy
 from ..schemas.group_policy import PolicySettings
 from ..domain.policy_defaults import DEFAULT_RULES
@@ -17,6 +18,8 @@ def get_policy(db: Session, group: str, *, lock: bool = False) -> GroupPolicy:
     group = normalize_group(group)
     policy = db.query(GroupPolicy).filter_by(group_name=group).first()
     if policy is None:
+        if settings.deployment_mode == "showcase" and not lock:
+            return GroupPolicy(group_name=group, settings=PolicySettings().model_dump(), rules=deepcopy(DEFAULT_RULES))
         db.execute(insert(GroupPolicy).values(group_name=group,
             settings=PolicySettings().model_dump(), rules=deepcopy(DEFAULT_RULES))
             .on_conflict_do_nothing(index_elements=[GroupPolicy.group_name]))

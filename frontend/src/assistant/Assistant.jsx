@@ -9,6 +9,7 @@ import MaterialsPanel from './MaterialsPanel';
 // Reused from Sinoniks workspace/file-drop.mjs (b879241).
 import { registerFileDrop } from './file-drop.mjs';
 import { request, diagramAuth } from './client';
+import { randomId } from './requestId';
 import { DiagramViewer } from './DiagramViewer';
 import { draftKey, readDraft, saveDraft as writeDraft, removeDraft } from './clarificationDraft';
 
@@ -54,7 +55,7 @@ function Questions({ questions, owner, chat, revision, onSend, busy }) {
   </form>;
 }
 
-export default function Assistant({ owner, onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading }) {
+export default function Assistant({ owner, onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading, showcase }) {
   const [status, setStatus] = useState(null);
   const [chats, setChats] = useState([]);
   const [active, setActive] = useState(null);
@@ -83,7 +84,8 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const diagrams = turns.filter(turn => turn.response?.diagram);
   const selectedRevision = diagrams.find(turn => turn.id === revision) || diagrams.at(-1);
   const latestAnswer = turns.findLast(turn => turn.response);
-  const attachedAudit = active ? selectedChat?.audit_session_id ?? null : draftAuditId;
+  const newChatAudit = draftAuditId ?? (showcase ? currentSessionId : null);
+  const attachedAudit = active ? selectedChat?.audit_session_id ?? null : newChatAudit;
   const transfer = transferTurn?.base_audit_id === attachedAudit && turns.some(turn=>turn.id===transferTurn.id) ? transferTurn.condition_suggestions : null;
   const hasSide = Boolean(active || selectedRevision || register.rows.length);
   const storageKey = `alrosa-conversation:${owner}`;
@@ -116,15 +118,15 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
 
   useEffect(() => {
     if (active) return;
-    if (!draftAuditId) {setRegister({audit_id:null,rows:[]});return;}
+    if (!newChatAudit) {setRegister({audit_id:null,rows:[]});return;}
     const controller = new AbortController();
-    apiFetch(`/api/v1/audit/history/${draftAuditId}`,{signal:controller.signal}).then(async response=>{
+    apiFetch(`/api/v1/audit/history/${newChatAudit}`,{signal:controller.signal}).then(async response=>{
       if(!response.ok)throw new Error('Не удалось открыть выбранную проверку');
       const audit=await response.json();
       if(!controller.signal.aborted)setRegister({audit_id:audit.id,rows:audit.workstations.map(row=>({...row,workstation_id:row.workstation_ext_id,installed_software:row.installed_software || []}))});
     }).catch(failure=>{if(!controller.signal.aborted)setError(failure.message);});
     return ()=>controller.abort();
-  }, [active, draftAuditId]);
+  }, [active, newChatAudit]);
 
   const connectAudit = async (auditId, existingChatId = active) => {
     setError(''); setAttaching(true);
@@ -180,18 +182,18 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   };
 
   const send = async (text, cloudTask = null, departmentMove = null, clarification = null) => {
-    if (!text.trim() || busy || uploading || attaching || loading || !status?.configured) return;
+    if (!text.trim() || busy || uploading || attaching || loading || !status?.configured || (showcase && !active && !newChatAudit)) return;
     setBusy(true); setError(''); if (!cloudTask) setDraft('');
     const controller = new AbortController(); abort.current = controller;
     let chatId = active;
     try {
       if (!chatId) {
-        const chat = await request('/conversations', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ title: text.trim().slice(0, 80), audit_session_id: draftAuditId }), signal: controller.signal });
+        const chat = await request('/conversations', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ title: text.trim().slice(0, 80), audit_session_id: newChatAudit }), signal: controller.signal });
         chatId = chat.id; activeRef.current = chatId;
         setActive(chatId); setChats(old => [chat, ...old]); sessionStorage.setItem(storageKey, chatId);
         try {await loadRegister(chatId);} catch(failure) {setError(failure.message);}
       }
-      const requestId = crypto.randomUUID();
+      const requestId = randomId();
       const pending = { id: requestId, request_id: requestId, prompt: text, status: 'pending' };
       setTurns(old => [...old, pending]);
       const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask, department_move: departmentMove, clarification }), signal: controller.signal });
@@ -274,7 +276,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
         <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft); }}>
           <label className="sr-only" htmlFor="migration-message">Задача миграции</label>
           <textarea ref={composer} id="migration-message" rows={3} placeholder="Какое подразделение и какие задачи вы хотите перенести?" value={draft} onChange={e => setDraft(e.target.value)} maxLength={6000} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(draft); } }}/>
-          <div className="composer-controls"><span>Ctrl + Enter · отправить</span>{busy ? <button type="button" className="ghost-btn" onClick={() => abort.current?.abort()}>Прекратить ожидание</button> : <button className="send-button" aria-label="Отправить сообщение" disabled={!draft.trim() || !status?.configured || uploading || attaching || loading}><Icon name="send"/></button>}</div>
+          <div className="composer-controls"><span>Ctrl + Enter · отправить</span>{busy ? <button type="button" className="ghost-btn" onClick={() => abort.current?.abort()}>Прекратить ожидание</button> : <button className="send-button" aria-label="Отправить сообщение" disabled={!draft.trim() || !status?.configured || uploading || attaching || loading || (showcase && !active && !newChatAudit)}><Icon name="send"/></button>}</div>
         </form>
         <p className="assistant-footnote">Правки реестра применяются после вашего подтверждения. Исходный снимок сохраняется.</p>
       </div>

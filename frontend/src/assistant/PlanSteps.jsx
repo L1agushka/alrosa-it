@@ -1,6 +1,8 @@
+import { randomId } from './requestId';
+
 const stateLabels = { planned:'Запланировано', working:'В работе', done:'Выполнено' };
 const examples = ['Проверить программы и оборудование', 'Испытать рабочие сценарии на тестовом месте', 'Подготовить очереди перехода', 'Подтвердить результат после перехода'];
-const newStep = title => ({ id:crypto.randomUUID(), title, owner:'', criteria:'', status:'planned' });
+const newStep = title => ({ id:randomId(), title, owner:'', criteria:'', status:'planned' });
 
 function addXml(doc, parent, name, attrs) {
   const node = doc.createElement(name);

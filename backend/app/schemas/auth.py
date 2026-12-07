@@ -38,6 +38,10 @@ class UserRead(ORMModel):
     created_at: datetime
 
 
+class CurrentUserRead(UserRead):
+    showcase: bool = False
+
+
 class UserCreate(BaseModel):
     email: AccountEmail
     password: NewPassword

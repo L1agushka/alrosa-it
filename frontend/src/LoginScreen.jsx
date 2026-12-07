@@ -14,7 +14,49 @@ function parseInvitation(value) {
     return new URLSearchParams(link?.hash.slice(1)).get("invite") ?? "";
 }
 
+function ShowcaseEntry({ onLogin }) {
+    const [pending, setPending] = useState(false);
+    const [error, setError] = useState("");
+
+    async function start() {
+        setPending(true);
+        setError("");
+        try {
+            const response = await fetch("/api/v1/auth/showcase", { method: "POST" });
+            if (response.status === 429) {
+                setError("Все гостевые места заняты. Обратитесь к команде у стенда.");
+                return;
+            }
+            if (!response.ok) throw new Error();
+            onLogin((await response.json()).access_token);
+        } catch {
+            setError("Не удалось открыть демонстрацию. Проверьте подключение и попробуйте ещё раз.");
+        } finally {
+            setPending(false);
+        }
+    }
+
+    return (
+        <main className="login-page">
+            <section className="login-content" aria-labelledby="showcase-title">
+                <header className="login-heading">
+                    <h1 id="showcase-title">Попробуйте ALROSA IT</h1>
+                    <p>Откройте учебный реестр. Посмотрите, какие рабочие места готовы к переходу, или попросите ассистента собрать план.</p>
+                </header>
+                <div className="login-form" aria-busy={pending}>
+                    {error && <p className="error" role="alert">{error}</p>}
+                    <button className="primary-btn" type="button" onClick={start} disabled={pending}>
+                        {pending ? "Готовим реестр…" : "Открыть демонстрацию"}
+                    </button>
+                    <small>Почта и пароль не нужны. Используйте только учебные данные.</small>
+                </div>
+            </section>
+        </main>
+    );
+}
+
 export default function LoginScreen({ onLogin }) {
+    const [showcase, setShowcase] = useState(false);
     const [linkCode] = useState(inviteFromLocation);
     const [registering, setRegistering] = useState(linkCode !== null);
     const [code, setCode] = useState(linkCode ?? "");
@@ -26,6 +68,15 @@ export default function LoginScreen({ onLogin }) {
     const [loading, setLoading] = useState(false);
     const heading = useRef(null);
     const switched = useRef(false);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        fetch("/api/v1/auth/showcase", { signal: controller.signal })
+            .then(response => response.ok ? response.json() : null)
+            .then(data => setShowcase(data?.enabled === true))
+            .catch(() => {});
+        return () => controller.abort();
+    }, []);
 
     useEffect(() => {
         if (linkCode !== null) {
@@ -92,6 +143,8 @@ export default function LoginScreen({ onLogin }) {
             setLoading(false);
         }
     }
+
+    if (showcase) return <ShowcaseEntry onLogin={onLogin} />;
 
     return (
         <main className="login-page">
