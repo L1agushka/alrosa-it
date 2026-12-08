@@ -39,3 +39,14 @@ class AuditReadGrant(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
     granted_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
     granted_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AuditAccessEvent(Base):
+    __tablename__ = "audit_access_events"
+
+    id = Column(Integer, primary_key=True)
+    audit_id = Column(Integer, ForeignKey("audit_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    actor_id = Column(Integer, nullable=False)
+    recipient_id = Column(Integer, nullable=False)
+    action = Column(String(8), nullable=False)
+    occurred_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

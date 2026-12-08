@@ -1,3 +1,4 @@
+from typing import Literal
 """
 Схемы для аудитов: сессии, рабочие места, оценки, блокеры.
 """
@@ -87,11 +88,18 @@ class AuditUploadResponse(BaseModel):
     target_os: str
     created_at: datetime
     summary: AuditSessionSummary
-    rules_version: int = 2
+    rules_version: int
 
 
 class AuditRecheckRequest(BaseModel):
     target_os: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class AuditAccessEventRead(BaseModel):
+    actor_id: int
+    recipient_id: int
+    action: Literal["granted", "revoked"]
+    occurred_at: datetime
 
 
 class AuditGrantCreate(BaseModel):

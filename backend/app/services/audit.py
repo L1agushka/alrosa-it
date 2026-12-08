@@ -2,10 +2,11 @@
 
 from dataclasses import dataclass
 
-from ..domain.audit import Evaluation, InventoryItem, evaluate
+from ..domain.audit import CURRENT_RULES_VERSION, Evaluation, InventoryItem, evaluate
 from ..domain.errors import AuditError
 from ..repositories.audit import AuditUnitOfWork
 from ..schemas.audit import (
+    AuditAccessEventRead,
     AuditGrantRead,
     AuditSessionListItem,
     AuditSessionRead,
@@ -96,6 +97,10 @@ class AuditService:
         self.uow.audits.managed(audit_id, owner_id)
         return self.uow.audits.grants(audit_id)
 
+    def access_events(self, audit_id: int, owner_id: int | None) -> list[AuditAccessEventRead]:
+        self.uow.audits.managed(audit_id, owner_id)
+        return self.uow.audits.access_events(audit_id)
+
     def grant_read(self, audit_id: int, actor_id: int, *, admin: bool, email: str) -> AuditGrantRead:
         with self.uow:
             audit = self.uow.audits.managed(audit_id, None if admin else actor_id, lock=True)
@@ -107,7 +112,7 @@ class AuditService:
     def revoke_read(self, audit_id: int, actor_id: int, user_id: int, *, admin: bool) -> None:
         with self.uow:
             self.uow.audits.managed(audit_id, None if admin else actor_id, lock=True)
-            self.uow.audits.revoke(audit_id, user_id)
+            self.uow.audits.revoke(audit_id, user_id, actor_id)
 
     def import_audit(self, command: ImportAudit) -> AuditUploadResponse:
         items = parse_inventory(command)
@@ -149,6 +154,7 @@ class AuditService:
             target_os=context.target.name,
             created_at=audit.created_at,
             summary=summary,
+            rules_version=CURRENT_RULES_VERSION,
             workstations=[upload_projection(r) for r in results],
         )
         return response

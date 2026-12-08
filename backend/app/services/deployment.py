@@ -9,6 +9,8 @@ from ..models import User, UserRole
 
 
 def validate_production_secrets(config: Settings) -> None:
+    if config.deployment_mode == "production" and config.assistant_cloud_public_enabled:
+        raise RuntimeError("External model requests are disabled in production")
     if len(config.secret_key.strip().encode("utf-8")) < 32:
         raise RuntimeError("Production requires a randomly generated SECRET_KEY of at least 32 bytes")
     try:

@@ -7,16 +7,35 @@ from sqlalchemy import select, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from ..domain.errors import AuditError
-from ..models import AuditSession, Workstation, Assessment, AssessmentBlocker, OperatingSystem
+from ..models import AuditSession, Workstation, Assessment, AssessmentBlocker, OperatingSystem, User
 from ..models.assistant import Conversation, AssistantTurn, AssistantBudget, ConditionRevision, AssistantMaterial
 from ..schemas.migration_conditions import Conditions, ConditionsRevision
 from ..schemas.assistant import ConversationRead, TurnRead
 from ..domain.audit import InventoryItem
 
 
+PRIVACY_LOCK_NAMESPACE = 43108
+
+
 class AssistantRepository:
     def __init__(self, db: Session):
         self.db = db
+
+    def model_free(self, owner_id: int) -> bool:
+        return self.db.scalar(select(User.llm_privacy_mode).where(User.id == owner_id, User.is_active.is_(True))) is not False
+
+    def lock_model_dispatch(self, owner_id: int) -> None:
+        self.db.execute(select(func.pg_advisory_xact_lock_shared(PRIVACY_LOCK_NAMESPACE, owner_id)))
+
+    def set_model_free(self, owner_id: int, enabled: bool) -> bool:
+        self.db.execute(select(func.pg_advisory_xact_lock(PRIVACY_LOCK_NAMESPACE, owner_id)))
+        user = self.db.scalar(select(User).where(
+            User.id == owner_id, User.is_active.is_(True),
+        ).with_for_update().execution_options(populate_existing=True))
+        if user is None:
+            raise AuditError("account_unavailable", "Учётная запись недоступна", 403)
+        user.llm_privacy_mode = enabled
+        return enabled
 
     def owned(self, id_: str, owner_id: int, *, lock: bool = False) -> Conversation:
         query = select(Conversation).where(Conversation.id == id_, Conversation.owner_id == owner_id)
@@ -112,10 +131,19 @@ class AssistantRepository:
             .where(AssistantTurn.conversation_id == conversation_id)
             .order_by(AssistantTurn.created_at, AssistantTurn.id).limit(100))]
 
+    def lock_budget(self) -> AssistantBudget:
+        self.db.execute(insert(AssistantBudget).values(id=1, allocated_usd=0).on_conflict_do_nothing())
+        return self.db.scalar(select(AssistantBudget).where(AssistantBudget.id == 1).with_for_update())
+
+    @staticmethod
+    def allocate_budget(budget: AssistantBudget, cost: Decimal, limit: Decimal) -> None:
+        if cost and budget.allocated_usd + cost > limit:
+            raise AuditError("assistant_budget_exceeded", "Лимит расходов ассистента исчерпан. Ручной анализ доступен", 429)
+        budget.allocated_usd += cost
+
     def reserve(self, conversation_id: str, owner_id: int, request_id: str, prompt: str,
                 cost: Decimal, limit: Decimal, expected_base: int | None) -> tuple[TurnRead, bool]:
-        self.db.execute(insert(AssistantBudget).values(id=1, allocated_usd=0).on_conflict_do_nothing())
-        budget = self.db.scalar(select(AssistantBudget).where(AssistantBudget.id == 1).with_for_update())
+        budget = self.lock_budget()
         chat = self.owned(conversation_id, owner_id, lock=True)
         if chat.audit_session_id != expected_base:
             raise AuditError("audit_changed", "Реестр диалога изменился. Обновите диалог перед запросом", 409)
@@ -132,9 +160,7 @@ class AssistantRepository:
             raise AuditError("conversation_busy", "Ответ ещё формируется. Дождитесь завершения", 409)
         if pending:
             pending.status, pending.error_code = "failed", "request_interrupted"
-        if cost and budget.allocated_usd + cost > limit:
-            raise AuditError("assistant_budget_exceeded", "Лимит расходов ассистента исчерпан. Ручной анализ доступен", 429)
-        budget.allocated_usd += cost
+        self.allocate_budget(budget, cost, limit)
         row = AssistantTurn(id=str(uuid4()), conversation_id=conversation_id,
             request_id=request_id, status="pending", prompt=prompt, reserved_usd=cost,
             base_audit_id=expected_base)

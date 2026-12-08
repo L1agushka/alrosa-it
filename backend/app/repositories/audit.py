@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, joinedload, selectinload, raiseload
 
 from ..domain.audit import (
+    CURRENT_RULES_VERSION,
     CatalogRule,
     Evaluation,
     GroupPolicy,
@@ -18,6 +19,7 @@ from ..domain.audit import (
     Weights,
 )
 from ..domain.errors import AuditError
+from ..core.config import settings as app_settings
 from ..models import (
     Assessment,
     AssessmentBlocker,
@@ -32,10 +34,10 @@ from ..models import (
     Workstation,
     workstation_software,
 )
-from ..schemas.audit import AuditGrantRead, AuditSessionListItem, AuditSessionRead, AuditSessionSummary
+from ..schemas.audit import AuditAccessEventRead, AuditGrantRead, AuditSessionListItem, AuditSessionRead, AuditSessionSummary
 from ..schemas.group_policy import CustomRuleCreate, PolicySettings
 from ..domain.policy_defaults import DEFAULT_RULES
-from ..models.audit import AuditReadGrant
+from ..models.audit import AuditAccessEvent, AuditReadGrant
 
 BATCH_SIZE = 500
 
@@ -84,15 +86,31 @@ class AuditRepository:
             .order_by(AuditReadGrant.granted_at, User.id)).mappings()
         return [AuditGrantRead.model_validate(row) for row in rows]
 
+    def access_events(self, audit_id: int) -> list[AuditAccessEventRead]:
+        rows = self.db.execute(select(
+            AuditAccessEvent.actor_id, AuditAccessEvent.recipient_id, AuditAccessEvent.action, AuditAccessEvent.occurred_at,
+        ).where(AuditAccessEvent.audit_id == audit_id).order_by(AuditAccessEvent.id.desc()).limit(100)).mappings()
+        return [AuditAccessEventRead.model_validate(row) for row in rows]
+
     def grant(self, audit_id: int, recipient: User, granted_by: int) -> AuditGrantRead:
-        self.db.execute(pg_insert(AuditReadGrant).values(audit_id=audit_id, user_id=recipient.id, granted_by=granted_by)
-                        .on_conflict_do_nothing(index_elements=[AuditReadGrant.audit_id, AuditReadGrant.user_id]))
+        inserted = self.db.scalar(pg_insert(AuditReadGrant).values(
+            audit_id=audit_id, user_id=recipient.id, granted_by=granted_by,
+        ).on_conflict_do_nothing(index_elements=[AuditReadGrant.audit_id, AuditReadGrant.user_id])
+            .returning(AuditReadGrant.user_id))
+        if inserted is not None:
+            self.db.add(AuditAccessEvent(audit_id=audit_id, actor_id=granted_by,
+                                         recipient_id=recipient.id, action="granted"))
         row = self.db.get(AuditReadGrant, (audit_id, recipient.id))
         return AuditGrantRead(user_id=recipient.id, email=recipient.email, full_name=recipient.full_name,
                               is_active=recipient.is_active, granted_at=row.granted_at)
 
-    def revoke(self, audit_id: int, user_id: int) -> None:
-        self.db.execute(delete(AuditReadGrant).where(AuditReadGrant.audit_id == audit_id, AuditReadGrant.user_id == user_id))
+    def revoke(self, audit_id: int, user_id: int, actor_id: int) -> None:
+        removed = self.db.scalar(delete(AuditReadGrant).where(
+            AuditReadGrant.audit_id == audit_id, AuditReadGrant.user_id == user_id,
+        ).returning(AuditReadGrant.user_id))
+        if removed is not None:
+            self.db.add(AuditAccessEvent(audit_id=audit_id, actor_id=actor_id,
+                                         recipient_id=user_id, action="revoked"))
 
     def load_context(self, target_name: str, groups: set[str]) -> AuditContext:
         targets = {
@@ -110,6 +128,21 @@ class AuditRepository:
         }
         # Preserve v1 creation of default policies, but do it in bounded batches.
         names = sorted(groups)
+        registered = set(self.db.scalars(select(PolicyRow.group_name)))
+        if app_settings.deployment_mode == "production" and (unknown := groups - registered):
+            examples = ", ".join(sorted(unknown)[:5])
+            raise AuditError("unregistered_inventory_groups",
+                f"Подразделения без политики ({len(unknown)}): {examples}. Сверьте названия с реестром "
+                "или настройте группы в разделе «Критерии групп» перед загрузкой.", 422)
+        by_name: dict[str, set[str]] = {}
+        for group in registered | groups:
+            by_name.setdefault(" ".join(group.split()).casefold(), set()).add(group)
+        similar = [group for group in names if group not in registered
+                   and len(by_name[" ".join(group.split()).casefold()]) > 1]
+        if similar:
+            examples = ", ".join(similar[:5])
+            raise AuditError("ambiguous_inventory_groups",
+                f"Похожие названия подразделений: {examples}. Используйте точные названия из «Критериев групп».", 422)
         defaults = PolicySettings().model_dump()
         for start in range(0, len(names), BATCH_SIZE):
             self.db.execute(
@@ -190,7 +223,7 @@ class AuditRepository:
             target_os_id=context.target.id,
             created_by=creator_id,
             summary=summary.model_dump(),
-            rules_version=2,
+            rules_version=CURRENT_RULES_VERSION,
             source_audit_id=source_audit_id,
             rule_basis={
                 "target": asdict(context.target),

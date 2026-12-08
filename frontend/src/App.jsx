@@ -1,3 +1,4 @@
+import PrivacySettings from "./PrivacySettings.jsx";
 import { clearClarificationDrafts } from "./assistant/clarificationDraft";
 import { clearPlanDrafts } from "./assistant/planDraft";
 import Assistant from "./assistant/Assistant";
@@ -33,6 +34,7 @@ const navigation = [
  { id: "nlp-rules", icon: "rules", title: "Правила ПО" },
  { id: "builder", icon: "builder", title: "Конфигуратор ПК" },
  { id: "ml", icon: "ml", title: "Исследование ML" },
+ { id: "settings", icon: "criteria", title: "Настройки" },
  { id: "admin", icon: "admin", title: "Управление" },
 ];
 
@@ -856,6 +858,7 @@ function Workspace({ token, onLogout }) {
                     )}
 
                     {/* 🆕 Вкладка управления пользователями (только для админа) */}
+                    {page === "settings" && me && <PrivacySettings key={me.id} />}
                     {page === "admin" && isAdmin && <AdminPanel currentUserId={me.id} />}
                 </div>
             </main>

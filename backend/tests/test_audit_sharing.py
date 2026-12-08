@@ -23,7 +23,7 @@ def create_member(admin, role):
 
 
 def test_owner_grants_and_revokes_only_one_saved_audit(client):
-    owner, _, _ = create_member(client, "analyst")
+    owner, _, owner_id = create_member(client, "analyst")
     recipient, email, recipient_id = create_member(client, "analyst")
     viewer, viewer_email, _ = create_member(client, "viewer")
     upload = owner.post("/api/v1/audit/upload", files={"file": ("sharing.csv", CSV, "text/csv")})
@@ -62,3 +62,9 @@ def test_owner_grants_and_revokes_only_one_saved_audit(client):
     assert recipient.get("/api/v1/audit/history").json() == []
     assert recipient.get("/api/v1/stats/summary", params={"session_id": audit}).status_code == 404
     assert viewer.get(path).status_code == 200
+    assert recipient.get(path + "/access/events").status_code == 404
+    assert viewer.get(path + "/access/events").status_code == 403
+    events = owner.get(path + "/access/events").json()
+    assert [event["action"] for event in events] == ["revoked", "granted", "granted"]
+    assert all(event["actor_id"] == owner_id for event in events)
+    assert events[0]["recipient_id"] == recipient_id == events[-1]["recipient_id"]

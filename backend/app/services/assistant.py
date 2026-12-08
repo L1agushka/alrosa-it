@@ -8,7 +8,7 @@ from decimal import Decimal, ROUND_UP
 from uuid import UUID
 from ..core.config import settings
 from ..domain.errors import AuditError
-from ..integrations.migration_provider import CloudBrief, cloud_messages, cloud_model_endpoint, complete_migration, local_model_endpoint, ProviderError
+from ..integrations.migration_provider import PUBLIC_PRODUCTS, PublicProduct, CloudBrief, cloud_messages, cloud_model_endpoint, complete_migration, local_model_endpoint, ProviderError
 from ..repositories.assistant import AssistantUnitOfWork
 from ..schemas.assistant import ConversationCreate, ConversationRead, InventoryChange, InventorySelector, InventoryUpdates, MaterialRead, MigrationAnswer, TurnAuditSource, TurnCreate, TurnRead
 from ..schemas.migration_conditions import ConditionsCommand, ConditionsHistory, ConditionsRevision
@@ -59,16 +59,61 @@ actions — конкретные следующие шаги. diagram содер
 """
 
 
+def estimated_reservation(messages: list[dict[str, str]]) -> Decimal:
+    # Bound the text-only request by bytes and a framing allowance.
+    inbound = len(json.dumps(messages, ensure_ascii=False).encode("utf-8")) + 4096
+    return ((Decimal(inbound) * Decimal(str(settings.assistant_input_usd_per_million))
+             + Decimal(settings.assistant_max_output_tokens) * Decimal(str(settings.assistant_output_usd_per_million)))
+            / Decimal(1_000_000)).quantize(Decimal("0.00000001"), rounding=ROUND_UP)
+
+
 class AssistantService:
     def __init__(self, work: AssistantUnitOfWork):
         self.work = work
         self.repository = work.repository
 
-    def status(self) -> dict:
-        local_model = bool(local_model_endpoint() and settings.assistant_budget_usd > 0)
+    def status(self, owner_id: int) -> dict:
+        model_free = self.repository.model_free(owner_id)
+        allow_models = not model_free and settings.assistant_budget_usd > 0
+        local_model = bool(allow_models and local_model_endpoint())
         return {"configured": True, "mode": "local_model" if local_model else "offline",
-                "cloud_available": bool(cloud_model_endpoint() and settings.assistant_budget_usd > 0),
+                "cloud_available": bool(allow_models and cloud_model_endpoint()),
+                "privacy_mode": model_free,
                 "notice": "Реестр и диалог обрабатываются внутри установки."}
+
+    def set_privacy(self, owner_id: int, enabled: bool) -> bool:
+        with self.work:
+            return self.repository.set_model_free(owner_id, enabled)
+
+    def call_model(self, owner_id: int, request: CloudBrief | list[dict[str, str]]):
+        # Shared for this account only. Enabling privacy waits until calls already dispatched finish.
+        with self.work:
+            self.repository.lock_model_dispatch(owner_id)
+            if self.repository.model_free(owner_id):
+                raise ProviderError("privacy_mode_enabled")
+            return complete_migration(request)
+
+    def public_products(self, owner_id: int) -> dict[str, str]:
+        return PUBLIC_PRODUCTS.copy() if self.status(owner_id)["cloud_available"] else {}
+
+    def public_software_lookup(self, owner_id: int, product: PublicProduct) -> str:
+        if product not in self.public_products(owner_id):
+            raise AuditError("cloud_mode_disabled", "Поиск через Polza.ai недоступен", 503)
+        brief = CloudBrief(task="software", product=product)
+        with self.work:
+            budget = self.repository.lock_budget()
+            self.repository.allocate_budget(
+                budget, estimated_reservation(cloud_messages(brief)),
+                Decimal(str(settings.assistant_budget_usd)),
+            )
+        try:
+            result, _ = self.call_model(owner_id, brief)
+        except ProviderError as exc:
+            if exc.code == "privacy_mode_enabled":
+                raise AuditError(exc.code, "Включён режим конфиденциальности. Используйте локальный поиск.", 409) from None
+            logger.warning("Public software provider failed code=%s", exc.code)
+            raise AuditError("public_lookup_failed", "Polza.ai не вернула ответ. Используйте локальный поиск.", 502) from None
+        return result.message
 
     def create(self, owner_id: int, admin: bool, command: ConversationCreate) -> ConversationRead:
         with self.work:
@@ -188,7 +233,12 @@ class AssistantService:
 
     def send(self, id_: str, owner_id: int, admin: bool, command: TurnCreate) -> TurnRead:
         chat = self.repository.owned(id_, owner_id)
-        context = self.repository.audit_context(chat.audit_session_id, owner_id, admin)
+        cloud = None
+        if command.cloud_task:
+            if not self.status(owner_id)["cloud_available"]:
+                raise AuditError("cloud_mode_disabled", "Внешние рекомендации доступны только на учебном стенде", 503)
+            cloud = CloudBrief(task=command.cloud_task)
+        context = {} if cloud else self.repository.audit_context(chat.audit_session_id, owner_id, admin)
         suggestions = None
         if command.clarification:
             source = self.repository.turn(id_, str(command.clarification.turn_id), lock=False)
@@ -233,17 +283,7 @@ class AssistantService:
                 if not created:
                     return turn
                 return self.repository.finish(turn.id, answer.model_dump(mode="json", exclude_unset=True), None, None, None)
-        cloud = None
         citations = []
-        if command.cloud_task:
-            if not self.status()["cloud_available"]:
-                raise AuditError("cloud_mode_disabled", "Облачные рекомендации выключены", 503)
-            summary = context.get("summary") or {}
-            total, blocked = summary.get("total", 0), summary.get("blocked", 0)
-            readiness = "unknown"
-            if total >= 10:
-                readiness = "no_known_blocks" if not blocked else "mostly_blocked" if blocked * 2 >= total else "some_blocked"
-            cloud = CloudBrief(task=command.cloud_task, readiness=readiness)
         if cloud is None:
             saved = next(iter(self.repository.condition_versions(id_, limit=1)), None)
             if saved and saved.audit_id == chat.audit_session_id:
@@ -254,7 +294,7 @@ class AssistantService:
                     latest_materials.setdefault(row.name, row)
                 query = command.message.split(":", 1)[1] if command.message.casefold().startswith("по материалам:") else command.message
                 citations = [item.model_dump() for item in find_sources(query, list(latest_materials.values()))]
-        if cloud is None and self.status()["mode"] == "offline":
+        if cloud is None and self.status(owner_id)["mode"] == "offline":
             answer = offline_answer(command.message, context)
             if command.message.casefold().startswith("по материалам:"):
                 message = "Нашёл подходящие фрагменты в материалах проекта. Откройте источники под ответом." if citations else "В материалах проекта ничего подходящего не нашлось. Уточните название программы или условия."
@@ -277,22 +317,20 @@ class AssistantService:
                     messages.extend([{"role": "user", "content": turn.prompt},
                                      {"role": "assistant", "content": turn.response.model_dump_json()}])
             messages.append({"role": "user", "content": command.message})
-        # Byte count plus framing allowance is a conservative token bound for this
-        # text-only request. Reservations remain allocated after uncertain failures.
-        inbound = len(json.dumps(messages, ensure_ascii=False).encode("utf-8")) + 4096
-        reservation = ((Decimal(inbound) * Decimal(str(settings.assistant_input_usd_per_million))
-                        + Decimal(settings.assistant_max_output_tokens) * Decimal(str(settings.assistant_output_usd_per_million)))
-                       / Decimal(1_000_000)).quantize(Decimal("0.00000001"), rounding=ROUND_UP)
+        reservation = estimated_reservation(messages)
         with self.work:
-            turn, created = self.repository.reserve(id_, owner_id, str(command.request_id), command.message,
-                                                    reservation, Decimal(str(settings.assistant_budget_usd)), chat.audit_session_id)
+            turn, created = self.repository.reserve(
+                id_, owner_id, str(command.request_id),
+                messages[-1]["content"] if cloud else command.message,
+                reservation, Decimal(str(settings.assistant_budget_usd)),
+                chat.audit_session_id,
+            )
         if not created:
             return turn
         try:
-            answer, usage = complete_migration(cloud or messages)
+            answer, usage = self.call_model(owner_id, cloud or messages)
             if cloud:
-                plan = offline_answer("план перехода", context)
-                answer = plan.model_copy(update={"message": answer.message, "actions": answer.actions})
+                answer = MigrationAnswer(message=answer.message, actions=answer.actions, changes=[])
         except ProviderError as exc:
             logger.warning("Assistant provider failed turn=%s code=%s", turn.id, exc.code)
             with self.work:

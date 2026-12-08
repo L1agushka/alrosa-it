@@ -290,3 +290,39 @@ def test_database_error_contract(client, monkeypatch, error, expected, code):
     assert response.status_code == expected
     assert response.json()["error"]["code"] == code
     assert "private" not in response.text
+
+
+def test_v3_native_exception_does_not_hide_blocked_variant():
+    exception = LocalRule("known", "native_ready", "", "Exact exception", 0)
+    policy = replace(POLICY, rules=(exception,))
+    item = replace(ITEM, installed_software=("Known Viewer",))
+    catalog = {"known viewer": CatalogRule(True, None, None, "blocker")}
+    assert evaluate(item, TARGET, policy, catalog, version=2).wave == 1
+    assert evaluate(item, TARGET, policy, catalog).wave == 3
+    assert evaluate(ITEM, TARGET, policy, {}).wave == 1
+
+
+def test_import_rejects_case_variant_without_creating_policy(import_case):
+    from app.domain.errors import AuditError
+
+    name = import_case
+    with SessionLocal.begin() as db:
+        db.add(PolicyRow(group_name=name, settings={}, rules=[]))
+    with SessionLocal() as db:
+        service = AuditService(AuditUnitOfWork(db))
+        with pytest.raises(AuditError, match="Похожие названия"):
+            service.import_audit(replace(command(name.upper()), filename=name + ".csv"))
+        assert db.scalar(select(PolicyRow).where(PolicyRow.group_name == name.upper())) is None
+
+
+def test_production_requires_registered_groups_even_after_policy_lookup(import_case, monkeypatch):
+    from app.core.config import settings
+    from app.domain.errors import AuditError
+    from app.services.group_policy import get_policy
+
+    monkeypatch.setattr(settings, "deployment_mode", "production")
+    with SessionLocal() as db:
+        assert get_policy(db, import_case).group_name == import_case
+        db.commit()
+        with pytest.raises(AuditError, match="Подразделения без политики"):
+            AuditService(AuditUnitOfWork(db)).import_audit(command(import_case))

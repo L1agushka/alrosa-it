@@ -9,7 +9,7 @@ from ...core.database import get_db
 from ...dependencies.auth import require_analyst, require_viewer
 from ...models import User
 from ...repositories.audit import AuditUnitOfWork
-from ...schemas.audit import AuditGrantCreate, AuditGrantRead, AuditRecheckRequest, AuditSessionListItem, AuditSessionRead, AuditUploadResponse
+from ...schemas.audit import AuditAccessEventRead, AuditGrantCreate, AuditGrantRead, AuditRecheckRequest, AuditSessionListItem, AuditSessionRead, AuditUploadResponse
 from ...schemas.audit_comparison import AuditComparison, ComparisonQuery
 from ...schemas.errors import ErrorEnvelope
 from ...services.audit import AuditService, ImportAudit, MAX_FILE_BYTES
@@ -69,6 +69,11 @@ def get_audit_session(session_id: int, service: Service, current: Viewer) -> Aud
 @router.get("/history/{session_id}/access", response_model=list[AuditGrantRead])
 def list_audit_access(session_id: int, service: Service, current: Analyst):
     return service.grants(session_id, None if current.role.value == "admin" else current.id)
+
+
+@router.get("/history/{session_id}/access/events", response_model=list[AuditAccessEventRead])
+def audit_access_events(session_id: int, service: Service, current: Analyst):
+    return service.access_events(session_id, None if current.role.value == "admin" else current.id)
 
 
 @router.post("/history/{session_id}/access", response_model=AuditGrantRead, status_code=201)

@@ -29,7 +29,9 @@ export function evaluate(ws, c, customRules = [], compatibility = null) {
   const installed = ws.installed || [];
   let unknown = 0, compatibleCount = 0;
   for (const name of installed) {
-    const matching = customRules.filter(r => r.pattern && name.toLowerCase().includes(r.pattern.toLowerCase()));
+    const matching = customRules.filter(r => r.pattern && (r.status === "native_ready"
+      ? name.toLowerCase() === r.pattern.toLowerCase()
+      : name.toLowerCase().includes(r.pattern.toLowerCase())));
     const local = matching.sort((a,b) => b.pattern.length - a.pattern.length)[0];
     if (local) {
       if (local.status === "native_ready") { compatibleCount++; continue; }

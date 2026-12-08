@@ -229,7 +229,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
           <option value="">Новый план перехода</option>{chats.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
         </select>
         <button className="icon-button" aria-label="Новый диалог" title="Новый диалог" onClick={fresh} disabled={busy || uploading || attaching}><Icon name="plus"/></button>
-        <span className="connection-state">{status ? (status.mode === 'local_model' ? 'Модель внутри контура' : 'Офлайн-режим') : 'Подключаем…'}</span>
+        <span className="connection-state">{status ? (status.privacy_mode ? 'Режим конфиденциальности' : status.mode === 'local_model' ? 'Модель внутри контура' : 'Офлайн-режим') : 'Подключаем…'}</span>
       </div>
       {hasSide && <div className="mobile-workspace-tabs"><button aria-pressed={mobileView === 'dialogue'} onClick={() => setMobileView('dialogue')}>Диалог</button><button aria-pressed={mobileView === 'diagram'} onClick={() => setMobileView('diagram')}>Результаты</button></div>}
       <div className="dialogue-stream" aria-busy={loading}>
@@ -257,8 +257,8 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       </div>
       <div className="composer-area">
         {error && <div role="alert" className="inline-error"><p>{error}</p>{active && <button onClick={() => open(active)} disabled={busy}>Обновить диалог</button>}</div>}
-        {status?.mode === 'offline' && <p className="context-note">Офлайн доступны схемы, формы уточнений и команды для ОЗУ, диска и числа ядер.</p>}
-        {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Общие рекомендации через API</button><p className="context-note">В API уйдёт только общая категория готовности. Реестр и переписка останутся здесь.</p></div>}
+        {status?.mode === 'offline' && <p className="context-note">{status.privacy_mode && "Режим конфиденциальности включён. "}Офлайн доступны схемы, формы уточнений и команды для ОЗУ, диска и числа ядер.</p>}
+        {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации у Polza.ai</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
         <div className="audit-attachment"><Icon name="file"/><span>{attachedAudit ? `Подключён аудит №${attachedAudit}` : 'Реестр не подключён'}</span>
           {auditSessions.length>0&&<details className="audit-picker">
             <summary>{attachedAudit?'Сменить проверку':'Выбрать проверку'}</summary>

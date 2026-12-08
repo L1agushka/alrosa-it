@@ -35,7 +35,7 @@ def _unusable_password_hash() -> str:
 def verify_showcase_database(db: Session) -> None:
     if db.scalar(select(User.id).where(or_(~User.email.endswith(GUEST_DOMAIN), User.role != UserRole.viewer)).limit(1)):
         raise RuntimeError("The showcase requires a separate database without working accounts")
-    if settings.assistant_budget_usd or settings.assistant_local_model_enabled or settings.assistant_cloud_aggregate_enabled:
+    if settings.assistant_budget_usd or settings.assistant_local_model_enabled or settings.assistant_cloud_public_enabled:
         raise RuntimeError("The showcase uses offline assistance only")
 
 

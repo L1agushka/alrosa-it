@@ -1,7 +1,9 @@
-"""Deterministic v1 rules. Product semantics change only in a versioned migration."""
+"""Versioned, deterministic workstation readiness rules."""
 
 from dataclasses import dataclass
 from typing import Literal, Mapping
+
+CURRENT_RULES_VERSION = 3
 
 Status = Literal["ready", "upgrade_required", "blocked"]
 RuleStatus = Literal[
@@ -97,9 +99,9 @@ def evaluate(
     policy: GroupPolicy,
     catalog: Mapping[str, CatalogRule],
     *,
-    version: Literal[1, 2] = 2,
+    version: Literal[1, 2, 3] = CURRENT_RULES_VERSION,
 ) -> Evaluation:
-    """Score with local rule precedence. V2 requires evidence before wave one."""
+    """Apply group rules and track whether the input needs further verification."""
     score = 0
     critical = needs_action = False
     hardware: list[str] = []
@@ -130,9 +132,13 @@ def evaluate(
 
     unknown = 0
     for name in item.installed_software:
-        matches = [
-            rule for rule in policy.rules if rule.pattern.lower() in name.lower()
-        ]
+        normalized_name = name.lower()
+        matches = []
+        for rule in policy.rules:
+            pattern = rule.pattern.lower()
+            exact_allow = version >= 3 and rule.status == "native_ready"
+            if (pattern == normalized_name if exact_allow else pattern in normalized_name):
+                matches.append(rule)
         local = max(matches, key=lambda rule: len(rule.pattern)) if matches else None
         if local is not None:
             if local.status == "native_ready":
@@ -146,13 +152,13 @@ def evaluate(
             rule = catalog.get(name.lower())
             if rule is None:
                 unknown += 1
-                if version == 2:
+                if version >= 2:
                     software.append(SoftwareIssue(name, None, "Уточнить совместимость"))
-            elif rule.is_blocker or (version == 2 and rule.status == "blocker"):
+            elif rule.is_blocker or (version >= 2 and rule.status == "blocker"):
                 critical = True
                 score += policy.weights.blocker_software
                 software.append(SoftwareIssue(name, rule.analog_name, rule.comment or "Несовместимо с целевой ОС"))
-            elif version == 2 and rule.status != "native_ready":
+            elif version >= 2 and rule.status != "native_ready":
                 needs_action = True
                 action = "Проверить веб-версию в рабочих сценариях" if rule.status == "web_alternative" else "Проверить и подготовить замену"
                 software.append(SoftwareIssue(name, rule.analog_name, action))
@@ -168,7 +174,7 @@ def evaluate(
         needs_action = True
         if version == 1:
             hardware.append(f"ПО требует проверки: {unknown} программ ({gap}%)")
-    if version == 2:
+    if version >= 2:
         needs_action |= bool(unknown)
         if not item.installed_software:
             needs_action = True

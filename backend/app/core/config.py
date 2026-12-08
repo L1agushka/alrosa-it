@@ -44,7 +44,7 @@ class Settings(BaseSettings):
 
     assistant_api_key: str = Field(default="", repr=False)
     assistant_local_model_enabled: bool = False
-    assistant_cloud_aggregate_enabled: bool = False
+    assistant_cloud_public_enabled: bool = False
     assistant_endpoint: str = "http://127.0.0.1:11434/v1"
     assistant_model: str = "openai/gpt-6-luna"
     assistant_budget_usd: float = Field(default=0, ge=0, le=10)

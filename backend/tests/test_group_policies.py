@@ -191,7 +191,7 @@ def test_same_software_different_groups_and_history(client, groups):
     assert history_again["workstations"][1]["assessment"]["wave"] == 1
     repeated = client.post(f'/api/v1/audit/history/{report["id"]}/recheck', json={})
     assert repeated.status_code == 201, repeated.text
-    assert repeated.json()['rules_version'] == 2
+    assert repeated.json()['rules_version'] == 3
     with SessionLocal() as db:
         source = db.get(AuditSession, report['id'])
         new = db.get(AuditSession, repeated.json()['id'])

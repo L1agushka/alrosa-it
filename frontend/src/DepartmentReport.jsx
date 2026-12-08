@@ -49,6 +49,7 @@ export default function DepartmentReport({ rows, audit }) {
 
   const text = () => [
     `Подробный отчёт по проверке №${audit.id}`, `Версия правил: ${audit.version}`, `ОС по умолчанию: ${audit.target}`,
+    "Статус рассчитан по реестру и правилам. Перед переходом проверьте рабочие сценарии, периферию и интеграции.",
     ...departments.map(department => [
       `\n${department.name}`, `Целевая ОС: ${department.targets.join(", ") || audit.target}`,
       `Рабочих мест: ${department.stations.length}. ${department.statuses.map(([status, count]) => `${status}: ${count}`).join(". ")}.`,
@@ -59,7 +60,7 @@ export default function DepartmentReport({ rows, audit }) {
   ].join("\n");
 
   return <Panel title="Подробный отчёт по отделам" className="department-report"
-    hint="Откройте отдел, чтобы увидеть ограничения, список рабочих мест и действия для подготовки."
+    hint="Статус рассчитан по реестру и правилам. Перед переходом проверьте рабочие сценарии, периферию и интеграции."
     action={<button className="ghost-btn" onClick={() => download(`migration-desk-audit-${audit.id}-departments.txt`, text(), "text/plain;charset=utf-8")}>Скачать подробный TXT</button>}>
     {departments.map(department => <details key={department.name}>
       <summary><strong>{department.name}</strong><span>{department.stations.length} {stationNoun[plural.select(department.stations.length)]} · {department.issues.length} {reasonNoun[plural.select(department.issues.length)]}</span></summary>

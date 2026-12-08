@@ -39,6 +39,7 @@ def assistant(client, monkeypatch):
     monkeypatch.setattr(settings, "assistant_endpoint", "http://127.0.0.1:11434/v1")
     monkeypatch.setattr(settings, "assistant_api_key", "test-key-never-used")
     monkeypatch.setattr(settings, "assistant_budget_usd", 1)
+    assert client.put("/api/v1/assistant/privacy", json={"enabled": False}).status_code == 200
     calls = []
     def provider(messages):
         calls.append(messages)
@@ -48,6 +49,7 @@ def assistant(client, monkeypatch):
     assert chat.status_code == 201, chat.text
     id_ = chat.json()["id"]
     yield client, id_, calls
+    client.put("/api/v1/assistant/privacy", json={"enabled": True})
     with SessionLocal.begin() as db:
         row = db.get(Conversation, id_)
         if row: db.delete(row)
@@ -183,7 +185,7 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
         'file': ('private-policy.md', b'PRIVATE-MATERIAL SECRET-DEVICE'),
     })
     assert material.status_code == 201
-    monkeypatch.setattr(settings, 'assistant_cloud_aggregate_enabled', True)
+    monkeypatch.setattr(settings, 'assistant_cloud_public_enabled', True)
     monkeypatch.setattr(settings, 'assistant_endpoint', 'https://polza.ai/api/v1')
     captured = []
     real_client = httpx.Client
@@ -209,7 +211,7 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     payload = str(captured[0]['messages'])
     for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'PRIVATE-INTEGRATION', 'PRIVATE-MATERIAL', 'private-policy.md', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
         assert private not in payload
-    assert 'сводка недоступна' in payload
+    assert captured[0]['messages'][-1] == {'role': 'user', 'content': 'Задача: предложи шаги миграции.'}
     assert response.json()['response']['changes'] == []
 
 
@@ -436,3 +438,73 @@ def test_infographic_uses_audit_counts_and_exports_all_views():
     exported = fromstring(export_drawio(diagram, context))
     assert len(exported.findall('diagram')) == 5
     assert exported.find('diagram/mxGraphModel').attrib['pageWidth'] == '960'
+
+
+@pytest.mark.parametrize("mode", ["production", "showcase"])
+def test_external_provider_is_disabled_outside_demo(assistant, monkeypatch, mode):
+    client, chat_id, calls = assistant
+    monkeypatch.setattr(settings, "deployment_mode", mode)
+    monkeypatch.setattr(settings, "assistant_cloud_public_enabled", True)
+    monkeypatch.setattr(settings, "assistant_endpoint", "https://polza.ai/api/v1")
+    from app.integrations.migration_provider import CloudBrief, complete_migration
+    response = client.post(f"/api/v1/assistant/conversations/{chat_id}/turns", json={
+        "request_id": str(uuid4()), "cloud_task": "plan", "message": "Служебные данные",
+    })
+    assert response.status_code == 503
+    assert not calls
+    with pytest.raises(ProviderError, match="model_endpoint_forbidden"):
+        complete_migration(CloudBrief(task="plan"))
+
+
+def test_public_software_lookup_only_sends_curated_product(editable, monkeypatch):
+    client, _, _, _ = editable
+    monkeypatch.setattr(settings, "assistant_cloud_public_enabled", True)
+    monkeypatch.setattr(settings, "assistant_endpoint", "https://polza.ai/api/v1")
+    captured = []
+
+    def capture(brief):
+        from app.integrations.migration_provider import cloud_messages
+        captured.extend(cloud_messages(brief))
+        return MigrationAnswer(message="Проверьте форматы файлов"), {}
+
+    monkeypatch.setattr("app.services.assistant.complete_migration", capture)
+    path = "/api/v1/assistant/public-software"
+    assert client.get(path).json()["autocad"] == "AutoCAD"
+    assert client.post(path, json={"product": "SECRET-DEVICE"}).status_code == 422
+    assert client.post(path, json={"product": "autocad", "query": "SECRET"}).status_code == 422
+    assert not captured
+    result = client.post(path, json={"product": "autocad"})
+    assert result.status_code == 200 and result.json() == {"message": "Проверьте форматы файлов"}
+    assert captured[-1]["content"] == "Подбери варианты для публичного продукта AutoCAD."
+    monkeypatch.setattr(settings, "deployment_mode", "production")
+    assert client.get(path).json() == {}
+    assert client.post(path, json={"product": "autocad"}).status_code == 503
+
+
+def test_account_privacy_blocks_all_models_and_preserves_offline_assistant(assistant, monkeypatch):
+    client, chat_id, calls = assistant
+    assert client.get("/api/v1/assistant/status").json()["mode"] == "local_model"
+    assert client.put("/api/v1/assistant/privacy", json={"enabled": "true"}).status_code == 422
+    assert client.put("/api/v1/assistant/privacy", json={"enabled": True}).json() == {"enabled": True}
+    status = client.get("/api/v1/assistant/status").json()
+    assert status["privacy_mode"] is True and status["mode"] == "offline"
+    assert send(client, chat_id, "Секретная метка учебного теста").json()["response"]["diagram"]
+    monkeypatch.setattr(settings, "assistant_endpoint", "https://polza.ai/api/v1")
+    monkeypatch.setattr(settings, "assistant_cloud_public_enabled", True)
+    assert client.get("/api/v1/assistant/public-software").json() == {}
+    assert client.post("/api/v1/assistant/public-software", json={"product": "autocad"}).status_code == 503
+    assert not calls
+    # A separate authenticated account keeps its own setting.
+    with SessionLocal.begin() as db:
+        other = User(email=uuid4().hex + "@example.test", full_name="Other user", role=UserRole.viewer,
+                     hashed_password=hash_password("test-secret"), is_active=True)
+        db.add(other)
+        db.flush()
+        other_email = other.email
+    with TestClient(app) as second:
+        login = second.post("/api/v1/auth/token", data={"username": other_email, "password": "test-secret"})
+        second.headers["Authorization"] = "Bearer " + login.json()["access_token"]
+        assert second.get("/api/v1/assistant/status").json()["privacy_mode"] is True
+        assert second.put("/api/v1/assistant/privacy", json={"enabled": False}).json() == {"enabled": False}
+        assert second.get("/api/v1/assistant/status").json()["cloud_available"] is True
+    assert client.get("/api/v1/assistant/status").json()["privacy_mode"] is True

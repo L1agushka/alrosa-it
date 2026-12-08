@@ -68,7 +68,7 @@ export default function AuditAccess({ auditId }) {
     }
 
     return <Panel title="Доступ к проверке" className="audit-access-panel"
-        hint="Получатель войдёт под своей учётной записью и увидит реестр и отчёт этой проверки.">
+        hint="Получатель увидит весь снимок проверки, в том числе строки других отделов. Проверьте состав реестра перед выдачей доступа.">
         <form className="invite-fields" onSubmit={grant}>
             <label className="login-field">Рабочая почта получателя
                 <input className="search" type="email" required maxLength={255} value={email}

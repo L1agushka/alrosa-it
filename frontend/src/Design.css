@@ -353,3 +353,6 @@ textarea { resize:vertical; }
 .comparison-reasons ul { padding-left:20px; }
 .comparison-pagination { display:flex; align-items:center; gap:12px; }
 @media(max-width:760px) { .comparison-item,.comparison-reasons>div { grid-template-columns:minmax(0,1fr); } }
+
+.privacy-toggle { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; }
+.privacy-toggle input { width: 20px; height: 20px; accent-color: var(--ice); }

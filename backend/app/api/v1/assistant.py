@@ -3,6 +3,8 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, File, Response, UploadFile
 from sqlalchemy.orm import Session
+from pydantic import BaseModel, ConfigDict, StrictBool
+from ...integrations.migration_provider import PublicProduct
 from ...core.database import get_db
 from ...dependencies.auth import require_viewer, require_analyst
 from ...models import User
@@ -25,8 +27,33 @@ Service = Annotated[AssistantService, Depends(service)]
 
 
 @router.get("/status")
-def status(app: Service, _: Viewer):
-    return app.status()
+def status(app: Service, current: Viewer):
+    return app.status(current.id)
+
+
+class PrivacySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+@router.put("/privacy", response_model=PrivacySettings)
+def set_privacy(command: PrivacySettings, app: Service, current: Viewer) -> PrivacySettings:
+    return PrivacySettings(enabled=app.set_privacy(current.id, command.enabled))
+
+
+class PublicSoftwareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    product: PublicProduct
+
+
+@router.get("/public-software")
+def public_products(app: Service, current: Analyst) -> dict[str, str]:
+    return app.public_products(current.id)
+
+
+@router.post("/public-software")
+def public_software(command: PublicSoftwareRequest, app: Service, current: Analyst) -> dict[str, str]:
+    return {"message": app.public_software_lookup(current.id, command.product)}
 
 
 @router.get("/conversations", response_model=list[ConversationRead])

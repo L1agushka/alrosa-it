@@ -71,7 +71,7 @@ export const ENTERPRISE_CATEGORIES = {
 const statusOptions = [
   { value: "blocker", label: "⛔ Критический блокер (Волна 3 — Красный)", cls: "blocked" },
   { value: "manual_check", label: "⚠️ Повышенное внимание / Проверка (Волна 2 — Оранжевый)", cls: "partial" },
-  { value: "native_ready", label: "✅ Совместим / Нативно готов (Волна 1 — Зеленый)", cls: "ready" }
+  { value: "native_ready", label: "Совместим по точному названию ПО", cls: "ready" }
 ];
 
 const PRESETS = [
@@ -133,6 +133,38 @@ const PRESETS = [
 export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group }) {
   const [testInput, setTestInput] = useState("");
   const [nlpResult, setNlpResult] = useState(null);
+  const [publicProducts, setPublicProducts] = useState({});
+  const [publicProduct, setPublicProduct] = useState("");
+  const [publicAnswer, setPublicAnswer] = useState("");
+  const [publicLoading, setPublicLoading] = useState(false);
+
+  useEffect(() => {
+    if (!canEdit) return;
+    const controller = new AbortController();
+    apiFetch("/api/v1/assistant/public-software", { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : {})
+      .then((products) => { if (!controller.signal.aborted) setPublicProducts(products); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [canEdit]);
+
+  const searchPublicProduct = async () => {
+    if (!publicProduct || publicLoading) return;
+    setPublicLoading(true);
+    setPublicAnswer("");
+    try {
+      const response = await apiFetch("/api/v1/assistant/public-software", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({product: publicProduct}),
+      });
+      const result = await response.json();
+      setPublicAnswer(response.ok ? result.message : (result.error?.message || "Polza.ai недоступна. Используйте локальный поиск."));
+    } catch {
+      setPublicAnswer("Не удалось получить ответ. Локальный поиск доступен.");
+    } finally {
+      setPublicLoading(false);
+    }
+  };
   const [nlpLoading, setNlpLoading] = useState(false);
 
   const [showWarningModal, setShowWarningModal] = useState(false);
@@ -361,6 +393,24 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
             title="Проверка названия ПО"
             hint="Найдите программу и задайте правило для выбранной группы"
         >
+          {canEdit && Object.keys(publicProducts).length > 0 && (
+            <details>
+              <summary>Учебный поиск через Polza.ai</summary>
+              <p className="context-note">В Polza.ai уйдёт публичное название из списка. Ответ содержит подсказки для проверки.</p>
+              <label>Публичный продукт{" "}
+                <select value={publicProduct} disabled={publicLoading}
+                        onChange={(event) => { setPublicProduct(event.target.value); setPublicAnswer(""); }}>
+                  <option value="">Выберите продукт</option>
+                  {Object.entries(publicProducts).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+                </select>
+              </label>{" "}
+              <button className="ghost-btn" type="button" disabled={!publicProduct || publicLoading}
+                      onClick={searchPublicProduct}>
+                {publicLoading ? "Запрашиваем ответ…" : "Найти варианты через Polza.ai"}
+              </button>
+              {publicAnswer && <p role="status" className="context-note">{publicAnswer}</p>}
+            </details>
+          )}
           <div className="rules-columns">
             <div>
               <label style={{ fontSize: "13px", color: "var(--muted)", display: "block", marginBottom: "8px" }}>

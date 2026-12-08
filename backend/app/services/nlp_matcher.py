@@ -1,10 +1,5 @@
-import urllib.request
-import json
 import re
 from rapidfuzz import process, fuzz
-
-OLLAMA_URL = "http://ollama:11434/api/chat"
-MODEL_NAME = "qwen2.5:1.5b"
 
 ENTERPRISE_TAXONOMY = {
     "media_streaming": {
@@ -170,43 +165,7 @@ SOFTWARE_REGISTRY = {
     "chatgpt": ("ChatGPT", "ai_llm")
 }
 
-# Промпт с цепочкой рассуждений (reasoning-first)
-DISCOVERY_SYSTEM_PROMPT = """You are an IT software and digital service auditor.
-Analyze the user query:
-
-CLASSIFICATION RULES:
-1. DIGITAL & SOFTWARE ENTITIES (is_software: true):
-   - Any digital software, desktop application, mobile app, CLI tool, library, DBMS, or game engine.
-   - Any web platform, digital ecosystem, search engine, student or enterprise portal (e.g. "YourNeti", "Dispace", "Yandex", "Google", "Moodle", "Bitrix").
-2. PHYSICAL REAL-WORLD OBJECTS (is_software: false):
-   - Only physical matter: animals (dog, cat, monkey, bird), food, fruits, cars, appliances, cities, planets, humans.
-
-IMPORTANT: Always explain what the query is in "reason" FIRST, and THEN determine "is_software".
-
-OUTPUT STRICT JSON:
-{
-  "reason": "1-sentence definition of what this entity is",
-  "is_software": true or false,
-  "canonical_name": "Official Title",
-  "category": "one of: media_streaming, browsers, cad, graphics, ai_llm, dev_tools, network_admin, communication, office, remote_access, server_db, other_software"
-}"""
-
-ANALOGUE_PROMPT = """You are an expert in the Russian Software Registry (Реестр отечественного ПО Минцифры РФ) and Astra Linux enterprise migration.
-Given a software or digital service title, provide 1 to 3 leading Russian software analogues.
-
-EXAMPLES:
-- Spotify -> Яндекс Музыка / VK Музыка / Звук
-- YouTube -> RuTube / VK Видео
-- Adobe Photoshop -> GIMP / Krita / AliveColors
-- Microsoft Excel -> МойОфис Таблица / Р-7 Офис
-- Yandex -> Отечественная цифровая экосистема / Яндекс Браузер
-- YourNeti / Dispace / Portals -> Внутренний корпоративный портал / 1С-Битрикс
-- PostgreSQL / DBeaver -> Tantor SE / Jatoba / Postgres Pro
-
-Output STRICT JSON:
-{"domestic_alt": "Аналог 1 / Аналог 2"}"""
-
-class QwenEnterpriseClassifier:
+class SoftwareMatcher:
     def __init__(self):
         self.choices = list(SOFTWARE_REGISTRY.keys())
 
@@ -216,59 +175,6 @@ class QwenEnterpriseClassifier:
         s = re.sub(r"[\-_]", " ", s)
         s = re.sub(r"\b(x64|x86|win64|setup|installer|release|v?\d+(\.\d+)*)\b", "", s, flags=re.IGNORECASE)
         return s.strip()
-
-    def generate_russian_analogue(self, software_name: str, category_name: str, fallback_alt: str) -> str:
-        payload = {
-            "model": MODEL_NAME,
-            "messages": [
-                {"role": "system", "content": ANALOGUE_PROMPT},
-                {"role": "user", "content": f'Software: "{software_name}", Category: "{category_name}"'}
-            ],
-            "format": "json",
-            "stream": False,
-            "options": {"temperature": 0.1, "num_predict": 60}
-        }
-        try:
-            req = urllib.request.Request(
-                OLLAMA_URL,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
-                if resp.status == 200:
-                    body = json.loads(resp.read().decode("utf-8"))
-                    res = json.loads(body.get("message", {}).get("content", "{}"))
-                    alt = res.get("domestic_alt", "").strip()
-                    if alt and len(alt) >= 3:
-                        return alt
-        except Exception:
-            pass
-        return fallback_alt
-
-    def query_qwen_discovery(self, query: str) -> dict:
-        payload = {
-            "model": MODEL_NAME,
-            "messages": [
-                {"role": "system", "content": DISCOVERY_SYSTEM_PROMPT},
-                {"role": "user", "content": f'Evaluate query: "{query}"'}
-            ],
-            "format": "json",
-            "stream": False,
-            "options": {"temperature": 0.0, "num_predict": 120}
-        }
-        try:
-            req = urllib.request.Request(
-                OLLAMA_URL,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=8.0) as resp:
-                if resp.status == 200:
-                    body = json.loads(resp.read().decode("utf-8"))
-                    return json.loads(body.get("message", {}).get("content", "{}"))
-        except Exception as e:
-            print(f"[AI Discovery Error] {e}")
-        return {"available": False}
 
     def match(self, raw_input: str, candidate_desc: str = None, custom_rules: list = None) -> dict:
         if not raw_input or not raw_input.strip():
@@ -281,12 +187,12 @@ class QwenEnterpriseClassifier:
         if custom_rules:
             for rule in custom_rules:
                 pat = (rule.get("pattern") or rule.get("software_name", "")).lower()
-                if pat and (pat in raw.lower() or pat in cleaned):
+                status = rule.get("status", "blocker")
+                if pat and (raw.lower() == pat if status == "native_ready" else pat in raw.lower()):
                     sw_name = rule.get("software_name", raw)
                     category = rule.get("category", "Пользовательская политика")
-                    status = rule.get("status", "blocker")
                     alt = rule.get("alternative", "Регламент безопасности")
-                    note = rule.get("note", "Зафиксировано корпоративной политикой АЛРОСА")
+                    note = rule.get("note", "Задано в локальном справочнике")
                     return {
                         "matched": True,
                         "is_software": True,
@@ -298,7 +204,7 @@ class QwenEnterpriseClassifier:
                         "policy": note,
                         "cosine_similarity": 1.0,
                         "confidence_pct": 100.0,
-                        "method": "🛡 Корпоративная политика АЛРОСА",
+                        "method": "🛡 Правило группы",
                         "summary": f"{sw_name}: {note}",
                         "candidates": [{
                             "label": sw_name,
@@ -330,7 +236,7 @@ class QwenEnterpriseClassifier:
             matched_key, score, _ = match_result
             canonical_name, cat_key = SOFTWARE_REGISTRY[matched_key]
             tax = ENTERPRISE_TAXONOMY.get(cat_key, ENTERPRISE_TAXONOMY["other_software"])
-            dynamic_alt = self.generate_russian_analogue(canonical_name, tax["category"], tax["alt_fallback"])
+            dynamic_alt = tax["alt_fallback"]
 
             candidate_card = {
                 "label": canonical_name,
@@ -357,63 +263,11 @@ class QwenEnterpriseClassifier:
                 "candidates": [candidate_card]
             }
 
-        # 2. AI Discovery: чистое решение нейросети (без регулярок)
-        ai_res = self.query_qwen_discovery(cleaned)
-        if ai_res.get("available") is False:
-            return {"matched": False, "is_software": None, "raw_input": raw,
-                    "normalized_name": raw, "category": "Специализированное отраслевое ПО",
-                    "status": "manual_check", "domestic_alt": "Проверка поставщика",
-                    "policy": "Требуется ручная проверка", "method": "Ручная проверка: LLM недоступна",
-                    "summary": "Локальная LLM недоступна. Тип объекта не определён. Можно создать правило вручную.",
-                    "candidates": []}
-        is_sw = bool(ai_res.get("is_software", False))
-        raw_cat = ai_res.get("category", "other_software")
-        canon_name = ai_res.get("canonical_name") or raw
-        reason = ai_res.get("reason", "")
+        return {"matched": False, "is_software": None, "raw_input": raw,
+                "normalized_name": raw, "category": "Специализированное отраслевое ПО",
+                "status": "manual_check", "domestic_alt": "Проверка поставщика",
+                "policy": "Требуется ручная проверка", "method": "Ручная проверка",
+                "summary": "В справочнике совпадений нет. Проверьте версию и при необходимости добавьте правило.",
+                "candidates": []}
 
-        if is_sw:
-            cat_key = raw_cat if raw_cat in ENTERPRISE_TAXONOMY else "other_software"
-            tax = ENTERPRISE_TAXONOMY[cat_key]
-            dynamic_alt = self.generate_russian_analogue(canon_name, tax["category"], tax["alt_fallback"])
-
-            candidate_card = {
-                "label": canon_name,
-                "description": tax["policy"],
-                "category": tax["category"],
-                "status": tax["status"],
-                "domestic_alt": dynamic_alt,
-                "is_software": True
-            }
-            return {
-                "matched": True,
-                "is_software": True,
-                "raw_input": raw,
-                "normalized_name": canon_name,
-                "category": tax["category"],
-                "status": tax["status"],
-                "domestic_alt": dynamic_alt,
-                "policy": tax["policy"],
-                "cosine_similarity": 0.95,
-                "confidence_pct": 95.0,
-                "method": f"🧠 {MODEL_NAME} AI Discovery",
-                "summary": f"{canon_name}: {reason or 'Обнаружено ПО/сервис'}",
-                "candidates": [candidate_card]
-            }
-        else:
-            return {
-                "matched": False,
-                "is_software": False,
-                "raw_input": raw,
-                "normalized_name": raw,
-                "category": "Не является программным обеспечением",
-                "status": "invalid_entity",
-                "domestic_alt": "Не применимо",
-                "policy": "Объект отклонен как непрограммная сущность.",
-                "cosine_similarity": 0.0,
-                "confidence_pct": 0.0,
-                "method": f"🧠 {MODEL_NAME} AI Discovery",
-                "summary": reason or f"Сущность '{raw}' не является программным обеспечением.",
-                "candidates": []
-            }
-
-nlp_matcher = QwenEnterpriseClassifier()
+nlp_matcher = SoftwareMatcher()

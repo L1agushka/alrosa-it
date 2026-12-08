@@ -17,24 +17,42 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 RESPONSE_CHUNK_BYTES = 64 * 1024
 RAG_RESPONSE_MAX_CHARS = 32000
 
+PublicProduct = Literal["autocad", "microsoft-excel", "photoshop", "visio"]
+PUBLIC_PRODUCTS: dict[PublicProduct, str] = {
+    "autocad": "AutoCAD",
+    "microsoft-excel": "Microsoft Excel",
+    "photoshop": "Adobe Photoshop",
+    "visio": "Microsoft Visio",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class CloudBrief:
-    task: Literal["plan", "compatibility", "risks"]
-    readiness: Literal["unknown", "some_blocked", "mostly_blocked", "no_known_blocks"]
+    task: Literal["plan", "compatibility", "risks", "software"]
+    product: PublicProduct | None = None
 
 
 def cloud_model_endpoint() -> str | None:
-    if (settings.assistant_cloud_aggregate_enabled and settings.assistant_api_key
+    if (settings.deployment_mode == "demo" and settings.assistant_cloud_public_enabled and settings.assistant_api_key
         and settings.assistant_endpoint.rstrip("/") == "https://polza.ai/api/v1"):
         return "https://polza.ai/api/v1"
     return None
 
 
 def cloud_messages(brief: CloudBrief) -> list[dict[str, str]]:
+    if brief.task == "software":
+        product = PUBLIC_PRODUCTS.get(brief.product)
+        if product is None:
+            raise ProviderError("public_product_required")
+        return [
+            {"role": "system", "content": "Подскажи возможные аналоги публичного ПО и что проверить. "
+             "Не заявляй подтверждённую совместимость, цены и лицензии. Ответь по-русски, "
+             "только JSON с одним строковым полем message."},
+            {"role": "user", "content": f"Подбери варианты для публичного продукта {product}."},
+        ]
     task = {"plan": "предложи шаги миграции", "compatibility": "предложи проверки совместимости", "risks": "предложи проверку рисков"}[brief.task]
-    readiness = {"unknown": "сводка недоступна", "some_blocked": "есть блокировки", "mostly_blocked": "не менее половины проверенных мест заблокированы", "no_known_blocks": "в расчёте блокировки не выявлены"}[brief.readiness]
     return [{"role": "system", "content": "Дай общие рекомендации для перехода на отечественные ОС и офис. Не предполагай названия, совместимость, сроки, числа и факт перехода. Пиши по-русски. Верни JSON по схеме: " + json.dumps(MigrationAnswer.model_json_schema(), ensure_ascii=False)},
-            {"role": "user", "content": f"Задача: {task}. Состояние: {readiness}."}]
+            {"role": "user", "content": f"Задача: {task}."}]
 
 
 def local_model_endpoint() -> str | None:
