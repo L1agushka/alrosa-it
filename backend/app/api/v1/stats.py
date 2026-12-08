@@ -26,6 +26,7 @@ from ...schemas import (
     DashboardSummary,
 )
 from ...services.ml_service import ml_risk_service
+from ...repositories.audit import audit_readable_by
 
 
 router = APIRouter()
@@ -34,7 +35,7 @@ router = APIRouter()
 def _resolve_session(db: Session, session_id: int | None, current: User) -> AuditSession:
     query = db.query(AuditSession)
     if current.role.value != 'admin':
-        query = query.filter(AuditSession.created_by == current.id)
+        query = query.filter(audit_readable_by(current.id))
     if session_id is not None:
         session = query.filter_by(id=session_id).first()
     else:

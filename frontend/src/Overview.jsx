@@ -41,9 +41,9 @@ export default function Overview({ rows, blockers, audit, history, rechecking, o
     <div className="tools audit-history-controls">
       <label>История проверок <select className="search" value={audit?.id || ''} onChange={event => onSelectAudit(Number(event.target.value))}>
         {!history.some(item => item.id === audit?.id) && <option value={audit?.id || ''}>Проверка №{audit?.id}</option>}
-        {history.map(item => <option key={item.id} value={item.id}>№{item.id} · {item.filename}</option>)}
+        {history.map(item => <option key={item.id} value={item.id}>№{item.id} · {item.filename}{item.is_shared ? ' · Доступ для просмотра' : ''}</option>)}
       </select></label>
-      {canEdit && <button className="ghost-btn" onClick={onRecheck} disabled={rechecking}>{rechecking ? 'Проверяем реестр…' : 'Проверить по актуальным правилам'}</button>}
+      {canEdit && !audit?.shared && <button className="ghost-btn" onClick={onRecheck} disabled={rechecking}>{rechecking ? 'Проверяем реестр…' : 'Проверить по актуальным правилам'}</button>}
     </div>
     {previous && <AuditComparison key={audit.id} audit={audit} rows={rows} onPick={onPick}/>}
     <div className="overview-columns">

@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from types import TracebackType
 
-from sqlalchemy import insert, select
+from sqlalchemy import delete, func, insert, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, joinedload, selectinload, raiseload
 
@@ -28,14 +28,23 @@ from ..models import (
     GroupPolicy as PolicyRow,
     OperatingSystem,
     Software,
+    User,
     Workstation,
     workstation_software,
 )
-from ..schemas.audit import AuditSessionListItem, AuditSessionRead, AuditSessionSummary
+from ..schemas.audit import AuditGrantRead, AuditSessionListItem, AuditSessionRead, AuditSessionSummary
 from ..schemas.group_policy import CustomRuleCreate, PolicySettings
 from ..domain.policy_defaults import DEFAULT_RULES
+from ..models.audit import AuditReadGrant
 
 BATCH_SIZE = 500
+
+
+def audit_readable_by(user_id: int):
+    invitation = select(AuditReadGrant.audit_id).where(
+        AuditReadGrant.user_id == user_id, AuditReadGrant.audit_id == AuditSession.id,
+    ).exists()
+    return or_(AuditSession.created_by == user_id, invitation)
 
 
 @dataclass(frozen=True)
@@ -50,6 +59,40 @@ class AuditContext:
 class AuditRepository:
     def __init__(self, db: Session):
         self.db = db
+
+    def managed(self, audit_id: int, owner_id: int | None, *, lock: bool = False) -> AuditSession:
+        statement = select(AuditSession).where(AuditSession.id == audit_id)
+        if owner_id is not None:
+            statement = statement.where(AuditSession.created_by == owner_id)
+        audit = self.db.scalar(statement.with_for_update() if lock else statement)
+        if not audit:
+            raise AuditError("audit_not_found", "Проверка недоступна для управления доступом", 404)
+        return audit
+
+    def active_recipient(self, email: str) -> User:
+        recipients = list(self.db.scalars(select(User).where(
+            func.lower(User.email) == email.lower(), User.is_active.is_(True),
+        ).limit(2).with_for_update()))
+        if len(recipients) != 1:
+            raise AuditError("recipient_not_found", "Активная учётная запись с такой почтой не найдена", 404)
+        return recipients[0]
+
+    def grants(self, audit_id: int) -> list[AuditGrantRead]:
+        rows = self.db.execute(select(
+            User.id.label("user_id"), User.email, User.full_name, User.is_active, AuditReadGrant.granted_at,
+        ).join(User, User.id == AuditReadGrant.user_id).where(AuditReadGrant.audit_id == audit_id)
+            .order_by(AuditReadGrant.granted_at, User.id)).mappings()
+        return [AuditGrantRead.model_validate(row) for row in rows]
+
+    def grant(self, audit_id: int, recipient: User, granted_by: int) -> AuditGrantRead:
+        self.db.execute(pg_insert(AuditReadGrant).values(audit_id=audit_id, user_id=recipient.id, granted_by=granted_by)
+                        .on_conflict_do_nothing(index_elements=[AuditReadGrant.audit_id, AuditReadGrant.user_id]))
+        row = self.db.get(AuditReadGrant, (audit_id, recipient.id))
+        return AuditGrantRead(user_id=recipient.id, email=recipient.email, full_name=recipient.full_name,
+                              is_active=recipient.is_active, granted_at=row.granted_at)
+
+    def revoke(self, audit_id: int, user_id: int) -> None:
+        self.db.execute(delete(AuditReadGrant).where(AuditReadGrant.audit_id == audit_id, AuditReadGrant.user_id == user_id))
 
     def load_context(self, target_name: str, groups: set[str]) -> AuditContext:
         targets = {
@@ -234,18 +277,21 @@ class AuditRepository:
                     self.db.execute(insert(table), values[offset : offset + BATCH_SIZE])
         return audit
 
-    def history(self, owner_id: int | None = None) -> list[AuditSessionListItem]:
+    def history(self, owner_id: int | None = None, *, include_shared: bool = False) -> list[AuditSessionListItem]:
         statement = select(AuditSession)
         if owner_id is not None:
-            statement = statement.where(AuditSession.created_by == owner_id)
+            statement = statement.where(audit_readable_by(owner_id) if include_shared else AuditSession.created_by == owner_id)
         rows = self.db.scalars(
             statement.order_by(
                 AuditSession.created_at.desc(), AuditSession.id.desc()
             )
         )
-        return [AuditSessionListItem.model_validate(row) for row in rows]
+        return [AuditSessionListItem.model_validate(row).model_copy(update={
+            "is_shared": owner_id is not None and row.created_by != owner_id,
+        }) for row in rows]
 
-    def read(self, session_id: int | None = None, *, owner_id: int | None = None) -> AuditSessionRead | None:
+    def read(self, session_id: int | None = None, *, owner_id: int | None = None,
+             include_shared: bool = False) -> AuditSessionRead | None:
         statement = select(AuditSession).options(
             joinedload(AuditSession.target_os),
             selectinload(AuditSession.workstations)
@@ -255,7 +301,7 @@ class AuditRepository:
             raiseload("*"),
         )
         if owner_id is not None:
-            statement = statement.where(AuditSession.created_by == owner_id)
+            statement = statement.where(audit_readable_by(owner_id) if include_shared else AuditSession.created_by == owner_id)
         if session_id is None:
             statement = statement.order_by(
                 AuditSession.created_at.desc(), AuditSession.id.desc()
@@ -263,7 +309,9 @@ class AuditRepository:
         else:
             statement = statement.where(AuditSession.id == session_id)
         row = self.db.scalar(statement)
-        return AuditSessionRead.model_validate(row) if row else None
+        return AuditSessionRead.model_validate(row).model_copy(update={
+            "is_shared": owner_id is not None and row.created_by != owner_id,
+        }) if row else None
 
 
 class AuditUnitOfWork:

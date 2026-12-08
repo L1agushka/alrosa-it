@@ -6,6 +6,7 @@ from ..domain.audit import Evaluation, InventoryItem, evaluate
 from ..domain.errors import AuditError
 from ..repositories.audit import AuditUnitOfWork
 from ..schemas.audit import (
+    AuditGrantRead,
     AuditSessionListItem,
     AuditSessionRead,
     AuditSessionSummary,
@@ -91,6 +92,23 @@ class AuditService:
     def __init__(self, uow: AuditUnitOfWork):
         self.uow = uow
 
+    def grants(self, audit_id: int, owner_id: int | None) -> list[AuditGrantRead]:
+        self.uow.audits.managed(audit_id, owner_id)
+        return self.uow.audits.grants(audit_id)
+
+    def grant_read(self, audit_id: int, actor_id: int, *, admin: bool, email: str) -> AuditGrantRead:
+        with self.uow:
+            audit = self.uow.audits.managed(audit_id, None if admin else actor_id, lock=True)
+            recipient = self.uow.audits.active_recipient(email)
+            if recipient.id == audit.created_by or recipient.role.value == "admin":
+                raise AuditError("already_has_access", "У этого пользователя уже есть доступ к проверке", 409)
+            return self.uow.audits.grant(audit_id, recipient, actor_id)
+
+    def revoke_read(self, audit_id: int, actor_id: int, user_id: int, *, admin: bool) -> None:
+        with self.uow:
+            self.uow.audits.managed(audit_id, None if admin else actor_id, lock=True)
+            self.uow.audits.revoke(audit_id, user_id)
+
     def import_audit(self, command: ImportAudit) -> AuditUploadResponse:
         items = parse_inventory(command)
         with self.uow:
@@ -148,20 +166,20 @@ class AuditService:
             return self.stage_import(command, items, source_audit_id=source.id)
 
     def latest(self, owner_id: int | None = None) -> AuditSessionRead | None:
-        return self.uow.audits.read(owner_id=owner_id)
+        return self.uow.audits.read(owner_id=owner_id, include_shared=True)
 
     def compare(self, audit_id: int, owner_id: int | None, *, kind: ComparisonFilter, search: str, offset: int, limit: int) -> AuditComparison:
-        audit = self.get(audit_id, owner_id)
+        audit = self.get(audit_id, owner_id, include_shared=True)
         if audit.source_audit_id is None:
             raise AuditError("comparison_unavailable", "У этой проверки нет исходного результата", 404)
-        source = self.get(audit.source_audit_id, owner_id)
+        source = self.get(audit.source_audit_id, owner_id, include_shared=True)
         return compare_audits(audit, source, kind=kind, search=search, offset=offset, limit=limit)
 
     def history(self, owner_id: int | None = None) -> list[AuditSessionListItem]:
-        return self.uow.audits.history(owner_id)
+        return self.uow.audits.history(owner_id, include_shared=True)
 
-    def get(self, session_id: int, owner_id: int | None = None) -> AuditSessionRead:
-        result = self.uow.audits.read(session_id, owner_id=owner_id)
+    def get(self, session_id: int, owner_id: int | None = None, *, include_shared: bool = False) -> AuditSessionRead:
+        result = self.uow.audits.read(session_id, owner_id=owner_id, include_shared=include_shared)
         if result is None:
             raise AuditError("audit_not_found", "Сессия аудита не найдена", 404)
         return result

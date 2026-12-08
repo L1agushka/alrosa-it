@@ -180,6 +180,11 @@ textarea { resize:vertical; }
 }
 .invite-fields input { width:100%; min-width:0; }
 .invite-result { margin-top:16px; }
+.audit-access-panel .login-field { max-width:520px; }
+.audit-grants { margin:16px 0 0; padding:0; list-style:none; }
+.audit-grants li { display:flex; gap:8px 16px; justify-content:space-between; align-items:center; flex-wrap:wrap; padding:12px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.audit-grants small { display:block; color:var(--muted); }
+@media print { .audit-access-panel { display:none; } }
 .invite-fields + .error { margin-top:12px; }
 .invite-actions { grid-template-columns:minmax(0, 416px) minmax(0, max-content); }
 .invite-actions > div,.admin-confirm > div { display:flex; gap:8px; flex-wrap:wrap; }

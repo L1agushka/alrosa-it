@@ -13,6 +13,7 @@ import "./Design.css";
 import { Count, Panel } from "./ui";
 import Builder from "./Builder";
 import DepartmentReport from "./DepartmentReport";
+import AuditAccess from "./AuditAccess";
 import { effectiveCriteria, policyValues, rebasePolicyDraft } from "./groupCriteria";
 import { revisionHeader } from "./policyEdits";
 import Workstations from "./Workstations";
@@ -226,6 +227,7 @@ function Workspace({ token, onLogout }) {
     const [selected, setSelected] = useState(null);
     const [error, setError] = useState("");
     const [startupError, setStartupError] = useState("");
+    const [linkUnavailable, setLinkUnavailable] = useState(false);
     const [reloadWorkspace, setReloadWorkspace] = useState(0);
     const [historyError, setHistoryError] = useState("");
     const [catalogError, setCatalogError] = useState("");
@@ -249,7 +251,7 @@ function Workspace({ token, onLogout }) {
     const applyAudit = useCallback(audit => {
         setFleet(mapServerWorkstations(audit?.workstations));
         setCurrentSessionId(audit?.id ?? null);
-        setActiveAudit(audit ? {id: audit.id, target: audit.target_os_name, version: audit.rules_version,
+        setActiveAudit(audit ? {id: audit.id, shared: audit.is_shared, target: audit.target_os_name, version: audit.rules_version,
             source: audit.source_audit_id, summary: audit.summary} : null);
         setSelected(null);
     }, []);
@@ -301,6 +303,7 @@ function Workspace({ token, onLogout }) {
         const live = () => !signal.aborted && getToken() === token;
         const intended = auditIntent.current;
         setStartupError("");
+        setLinkUnavailable(false);
         setDataLoading(true);
         const get = path => apiFetch(path, { signal });
 
@@ -310,7 +313,12 @@ function Workspace({ token, onLogout }) {
                 if (!live()) return;
                 const saved = workspaceState(user);
                 setMe(user);
-                if (saved && !restoredMode.current) {
+                const requested = new URLSearchParams(window.location.search).get("audit");
+                const linkedAudit = requested && /^\d{1,10}$/.test(requested) && Number(requested) <= 2147483647 ? Number(requested) : null;
+                if (linkedAudit) {
+                    setPage("report");
+                    setEntered(true);
+                } else if (saved && !restoredMode.current) {
                     setPage(saved.page);
                     setEntered(true);
                     if (saved.group) setGroup(saved.group);
@@ -319,7 +327,20 @@ function Workspace({ token, onLogout }) {
                 restoredMode.current = true;
 
                 let selected;
-                if (Number.isInteger(saved?.auditId)) {
+                if (linkedAudit) {
+                    const response = await get(`/api/v1/audit/history/${linkedAudit}`);
+                    if (response.status === 404 && live()) {
+                        setLinkUnavailable(true);
+                        setStartupError("Проверка по ссылке недоступна для вашей учётной записи.");
+                        return;
+                    }
+                    selected = await readResponse(response, "Не удалось открыть проверку по ссылке");
+                    if (live()) {
+                        const clean = new URL(window.location.href);
+                        clean.searchParams.delete("audit");
+                        window.history.replaceState(window.history.state, "", clean);
+                    }
+                } else if (Number.isInteger(saved?.auditId)) {
                     const response = await get(`/api/v1/audit/history/${saved.auditId}`);
                     if (response.status !== 404) selected = await readResponse(response, "Не удалось открыть сохранённую проверку");
                 }
@@ -472,7 +493,7 @@ function Workspace({ token, onLogout }) {
     };
 
     const recheckAudit = async () => {
-        if (!activeAudit || writeInProgress.current) return;
+        if (!activeAudit || activeAudit.shared || writeInProgress.current) return;
         const intended = auditIntent.current;
         writeInProgress.current = true;
         setRechecking(true);
@@ -651,7 +672,16 @@ function Workspace({ token, onLogout }) {
 
                 <div className="page" key={page}>
                     {startupError && <div className="inline-error" role="alert">
-                        <p>{startupError}</p><button className="ghost-btn" onClick={() => setReloadWorkspace(value => value + 1)}>Повторить загрузку</button>
+                        <p>{startupError}</p>
+                        <button className="ghost-btn" onClick={() => {
+                            if (linkUnavailable) {
+                                const clean = new URL(window.location.href);
+                                clean.searchParams.delete("audit");
+                                window.history.replaceState(window.history.state, "", clean);
+                                setPage("dashboard");
+                            }
+                            setReloadWorkspace(value => value + 1);
+                        }}>{linkUnavailable ? "Открыть мои проверки" : "Повторить загрузку"}</button>
                     </div>}
                     {historyError && (page === "dashboard" || page === "assistant") && <div className="inline-error" role="alert">
                         <p>{historyError}</p><button className="ghost-btn" onClick={() => refreshAuditHistory()}>Обновить историю</button>
@@ -664,7 +694,7 @@ function Workspace({ token, onLogout }) {
                         <button className="ghost-btn" onClick={() => selectAudit(auditNotice.id)}>Открыть проверку</button>
                     </div>}
                     {error && <div className="error" role="alert">{error}</div>}
-                    {page === "assistant" && me && <Assistant owner={me.id} showcase={me.showcase} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
+                    {page === "assistant" && me && <Assistant owner={me.id} showcase={me.showcase} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={activeAudit?.shared ? null : currentSessionId} auditSessions={auditSessions.filter(item => !item.is_shared)} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
                     {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={department => { setStationFilter({department}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (
@@ -792,6 +822,8 @@ function Workspace({ token, onLogout }) {
                                 </div>
                             </Panel>
                             <DepartmentReport rows={rows} audit={activeAudit} />
+                            {activeAudit?.shared && <p className="muted">К этой проверке открыт доступ для просмотра.</p>}
+                            {activeAudit && !activeAudit.shared && canEdit && <AuditAccess key={activeAudit.id} auditId={activeAudit.id} />}
                             <Panel title="Что сделать">
                                 <ol className="recs">
                                     <li>

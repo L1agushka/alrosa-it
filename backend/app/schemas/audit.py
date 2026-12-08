@@ -2,7 +2,7 @@
 Схемы для аудитов: сессии, рабочие места, оценки, блокеры.
 """
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 from ..models.enums import AssessmentStatus, BlockerSeverity
 from .common import ORMModel
@@ -59,6 +59,7 @@ class AuditSessionListItem(ORMModel):
     summary: AuditSessionSummary | None = None
     rules_version: int = 1
     source_audit_id: int | None = None
+    is_shared: bool = False
 
 
 class AuditSessionRead(AuditSessionListItem):
@@ -91,3 +92,15 @@ class AuditUploadResponse(BaseModel):
 
 class AuditRecheckRequest(BaseModel):
     target_os: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class AuditGrantCreate(BaseModel):
+    email: EmailStr = Field(max_length=255)
+
+
+class AuditGrantRead(BaseModel):
+    user_id: int
+    email: EmailStr
+    full_name: str
+    is_active: bool
+    granted_at: datetime

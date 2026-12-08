@@ -9,7 +9,7 @@ from ...core.database import get_db
 from ...dependencies.auth import require_analyst, require_viewer
 from ...models import User
 from ...repositories.audit import AuditUnitOfWork
-from ...schemas.audit import AuditRecheckRequest, AuditSessionListItem, AuditSessionRead, AuditUploadResponse
+from ...schemas.audit import AuditGrantCreate, AuditGrantRead, AuditRecheckRequest, AuditSessionListItem, AuditSessionRead, AuditUploadResponse
 from ...schemas.audit_comparison import AuditComparison, ComparisonQuery
 from ...schemas.errors import ErrorEnvelope
 from ...services.audit import AuditService, ImportAudit, MAX_FILE_BYTES
@@ -63,7 +63,22 @@ def get_audit_history(service: Service, current: Viewer) -> list[AuditSessionLis
 
 @router.get("/history/{session_id}", response_model=AuditSessionRead)
 def get_audit_session(session_id: int, service: Service, current: Viewer) -> AuditSessionRead:
-    return service.get(session_id, None if current.role.value == "admin" else current.id)
+    return service.get(session_id, None if current.role.value == "admin" else current.id, include_shared=True)
+
+
+@router.get("/history/{session_id}/access", response_model=list[AuditGrantRead])
+def list_audit_access(session_id: int, service: Service, current: Analyst):
+    return service.grants(session_id, None if current.role.value == "admin" else current.id)
+
+
+@router.post("/history/{session_id}/access", response_model=AuditGrantRead, status_code=201)
+def grant_audit_access(session_id: int, body: AuditGrantCreate, service: Service, current: Analyst):
+    return service.grant_read(session_id, current.id, admin=current.role.value == "admin", email=body.email)
+
+
+@router.delete("/history/{session_id}/access/{user_id}", status_code=204)
+def revoke_audit_access(session_id: int, user_id: int, service: Service, current: Analyst) -> None:
+    service.revoke_read(session_id, current.id, user_id, admin=current.role.value == "admin")
 
 
 @router.post("/history/{session_id}/recheck", response_model=AuditUploadResponse, status_code=201)
