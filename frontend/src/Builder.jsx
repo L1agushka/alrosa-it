@@ -186,6 +186,7 @@ export default function Builder({ policies, initialGroup, osProfiles, fallbackTa
   const [notice, setNotice] = useState("");
   const policy = policies.find(item => item.group_name === group) || policies[0];
   const criteria = useMemo(() => effectiveCriteria(policy?.settings, osProfiles, fallbackTarget), [policy, osProfiles, fallbackTarget]);
+  const hasRequirements = Boolean(policy) && osProfiles.some(profile => profile.name === (criteria.target_os || fallbackTarget));
   const disk = disks[diskIndex];
   const [sel, setSel] = useState({ cpu: 1, gpu: 1, ram: 1 });
   const [tab, setTab] = useState("cpu");
@@ -255,7 +256,7 @@ export default function Builder({ policies, initialGroup, osProfiles, fallbackTa
           </label>
           <p className="muted">Целевая ОС: {criteria.target_os || fallbackTarget}</p>
         </div>
-        <div className={`bx-verdict ${tone}`}>
+        {hasRequirements ? <div className={`bx-verdict ${tone}`}>
           <svg viewBox="0 0 80 80" className="bx-ring">
             <circle cx="40" cy="40" r="34" className="bg" />
             <circle cx="40" cy="40" r="34" className="fg" style={{ strokeDasharray: C, strokeDashoffset: C * (1 - s.score / 100) }} />
@@ -265,9 +266,9 @@ export default function Builder({ policies, initialGroup, osProfiles, fallbackTa
             <StatusBadge status={s.status} />
             <p>{text}</p>
           </div>
-        </div>
+        </div> : <p className="muted" role="status">Для оценки сборки нужны сохранённая политика отдела и требования ОС.</p>}
 
-        <div className="bx-checks">
+        {hasRequirements && <div className="bx-checks">
           {checks.map(([l, v, need, ok]) => (
             <div key={l} className={ok ? "ok" : "bad"}>
               <i key={String(ok)}>{ok ? "✓" : "✕"}</i>
@@ -276,7 +277,7 @@ export default function Builder({ policies, initialGroup, osProfiles, fallbackTa
               <em>{need}</em>
             </div>
           ))}
-        </div>
+        </div>}
 
         <div className="bx-tabs" role="tablist">
           {tabs.map((k) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{parts[k].title}</button>)}
@@ -303,7 +304,7 @@ export default function Builder({ policies, initialGroup, osProfiles, fallbackTa
           <div><span>Стоимость</span><strong>{Math.round(price).toLocaleString("ru-RU")} ₽</strong></div>
         </div>
 
-        <button className="primary-button bx-auto" onClick={auto}>Подобрать для отдела</button>
+        <button className="primary-button bx-auto" disabled={!hasRequirements} onClick={auto}>Подобрать для отдела</button>
         {notice && <p role="status" className="muted">{notice}</p>}
         <details className="builder-software">
           <summary>Правила ПО для выбранного отдела</summary>

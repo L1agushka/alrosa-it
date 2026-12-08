@@ -7,7 +7,7 @@ import RulesAndNLPTab from "./RulesAndNLPTab";
 import WorkstationModal from "./WorkstationModal";
 import SoftwareCatalog from "./SoftwareCatalog";
 import AdminPanel from "./AdminPanel"; // 🆕 Импорт панели администратора
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import "./Design.css";
 import { Count, Panel } from "./ui";
@@ -19,7 +19,7 @@ import Welcome from "./Welcome";
 import MLAnalytics from "./MLAnalytics";
 import LoginScreen from "./LoginScreen.jsx";
 import { download } from "./engine";
-import { apiFetch } from "./api.js";
+import { apiFetch, getToken } from "./api.js";
 
 const navigation = [
  { id: "assistant", icon: "chat", title: "Ассистент миграции" },
@@ -163,8 +163,29 @@ const mapServerWorkstations = (workstations) => {
 /* ─────────────────────────────────────────────
    Главный компонент
    ───────────────────────────────────────────── */
+async function readResponse(response, fallback) {
+    let data;
+    try { data = await response.json(); }
+    catch { throw new Error(fallback); }
+    if (!response.ok) throw new Error(data?.error?.message || fallback);
+    return data;
+}
+
 function App() {
-    const [token, setToken] = useState(() => localStorage.getItem("alrosa_token"));
+    const [token, setToken] = useState(getToken);
+    if (!token) return <LoginScreen onLogin={next => {
+        localStorage.setItem("alrosa_token", next);
+        setToken(next);
+    }} />;
+    return <Workspace key={token} token={token} onLogout={() => {
+        localStorage.removeItem("alrosa_token");
+        clearClarificationDrafts();
+        clearPlanDrafts();
+        setToken("");
+    }} />;
+}
+
+function Workspace({ token, onLogout }) {
     const [me, setMe] = useState(null);
 
     const [page, setPage] = useState("dashboard");
@@ -189,84 +210,125 @@ function App() {
     const [scanKey, setScanKey] = useState(0);
     const [selected, setSelected] = useState(null);
     const [error, setError] = useState("");
+    const [startupError, setStartupError] = useState("");
+    const [reloadWorkspace, setReloadWorkspace] = useState(0);
+    const [historyError, setHistoryError] = useState("");
+    const [catalogError, setCatalogError] = useState("");
+    const [policyLoadError, setPolicyLoadError] = useState("");
+    const [auditNotice, setAuditNotice] = useState(null);
+    const [creatingGroup, setCreatingGroup] = useState(false);
+    const selectingAudit = useRef(null);
+    const auditIntent = useRef(0);
+    const restoredMode = useRef(false);
+    const historyRequest = useRef(0);
+    const policyRequest = useRef(0);
+    const writeInProgress = useRef(false);
     const [entered, setEntered] = useState(false);
     const [navOpen, setNavOpen] = useState(false);
     const [dataLoading, setDataLoading] = useState(true);
     const [uploading, setUploading] = useState(false);
     const [stationFilter, setStationFilter] = useState({});
 
-    /* ─────────── загрузка при старте ─────────── */
-    useEffect(() => {
-        if (!token) return;
+    useEffect(() => () => selectingAudit.current?.abort(), []);
 
-        // 1) Пользователь
-        const account = apiFetch("/api/v1/auth/me")
-            .then((r) => (r.ok ? r.json() : null))
-            .then(user => {
-                const saved = user && workspaceState(user);
-                if (saved) {
+    const applyAudit = useCallback(audit => {
+        setFleet(mapServerWorkstations(audit?.workstations));
+        setCurrentSessionId(audit?.id ?? null);
+        setActiveAudit(audit ? {id: audit.id, target: audit.target_os_name, version: audit.rules_version,
+            source: audit.source_audit_id, summary: audit.summary} : null);
+        setSelected(null);
+    }, []);
+
+    const refreshAuditHistory = useCallback(async signal => {
+        const version = ++historyRequest.current;
+        setHistoryError("");
+        try {
+            const response = await apiFetch("/api/v1/audit/history", { signal });
+            const history = await readResponse(response, "Не удалось загрузить историю проверок");
+            if (version === historyRequest.current && !signal?.aborted && getToken() === token) setAuditSessions(history);
+        } catch (failure) {
+            if (version === historyRequest.current && !signal?.aborted && getToken() === token) setHistoryError(failure.message);
+        }
+    }, [token]);
+
+    const loadPolicies = useCallback(async signal => {
+        const version = ++policyRequest.current;
+        setLoadingPolicies(true);
+        setPolicyLoadError("");
+        try {
+            const response = await apiFetch("/api/v1/criteria/groups", { signal });
+            const list = await readResponse(response, "Не удалось загрузить политики групп");
+            if (version === policyRequest.current && !signal?.aborted && getToken() === token) setPolicies(list);
+        } catch (failure) {
+            if (version === policyRequest.current && !signal?.aborted && getToken() === token) setPolicyLoadError(failure.message);
+        } finally {
+            if (version === policyRequest.current && !signal?.aborted && getToken() === token) setLoadingPolicies(false);
+        }
+    }, [token]);
+
+    const refreshCatalog = useCallback(async signal => {
+        setCatalogError("");
+        const fetchList = async path => readResponse(await apiFetch(path, { signal }), "Справочник недоступен");
+        const [systems, programs] = await Promise.allSettled([
+            fetchList("/api/v1/catalog/os"), fetchList("/api/v1/catalog/compatibility"),
+        ]);
+        if (signal?.aborted || getToken() !== token) return;
+        if (systems.status === "fulfilled") setOsProfiles(systems.value);
+        if (programs.status === "fulfilled") setRawCompat(programs.value);
+        if (systems.status === "rejected" || programs.status === "rejected") {
+            setCatalogError("Не удалось обновить справочники ОС и ПО.");
+        }
+    }, [token]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const live = () => !signal.aborted && getToken() === token;
+        const intended = auditIntent.current;
+        setStartupError("");
+        setDataLoading(true);
+        const get = path => apiFetch(path, { signal });
+
+        async function restoreAudit() {
+            try {
+                const user = await readResponse(await get("/api/v1/auth/me"), "Не удалось проверить учётную запись");
+                if (!live()) return;
+                const saved = workspaceState(user);
+                setMe(user);
+                if (saved && !restoredMode.current) {
                     setPage(saved.page);
                     setEntered(true);
                     if (saved.group) setGroup(saved.group);
                 }
-                setMe(user);
-                return saved;
-            }).catch(() => null);
+                restoredMode.current = true;
 
-        // 4) ОС + последний аудит
-        Promise.all([
-            apiFetch("/api/v1/catalog/os").then((r) => (r.ok ? r.json() : [])),
-            account.then(async saved => {
+                let selected;
                 if (Number.isInteger(saved?.auditId)) {
-                    const response = await apiFetch(`/api/v1/audit/history/${saved.auditId}`);
-                    if (response.ok) return response.json();
+                    const response = await get(`/api/v1/audit/history/${saved.auditId}`);
+                    if (response.status !== 404) selected = await readResponse(response, "Не удалось открыть сохранённую проверку");
                 }
-                const response = await apiFetch("/api/v1/audit/latest");
-                if (!response.ok) throw new Error("audit_unavailable");
-                return response.json();
-            }),
-        ])
-            .then(([profiles, latest]) => {
-                setOsProfiles(profiles || []);
+                if (selected === undefined) selected = await readResponse(await get("/api/v1/audit/latest"), "Не удалось загрузить сохранённый аудит");
+                if (live() && auditIntent.current === intended) applyAudit(selected);
+            } catch (failure) {
+                if (live()) setStartupError(failure.message);
+            } finally {
+                if (live() && auditIntent.current === intended) setDataLoading(false);
+            }
+        }
 
-                if (latest?.workstations?.length) {
-                    setFleet(mapServerWorkstations(latest.workstations));
-                }
-                if (latest?.id) setCurrentSessionId(latest.id);
-                if (latest?.id) setActiveAudit({id: latest.id, target: latest.target_os_name, version: latest.rules_version, source: latest.source_audit_id, summary: latest.summary});
-            })
-            .catch(() => setError("Не удалось загрузить сохранённый аудит. Обновите страницу или загрузите реестр повторно."))
-            .finally(() => setDataLoading(false));
-
-        // 5) Справочники
-        apiFetch("/api/v1/catalog/compatibility")
-            .then((r) => (r.ok ? r.json() : []))
-            .then(setRawCompat)
-            .catch((err) => console.warn("compat:", err));
-
-        apiFetch("/api/v1/audit/history")
-            .then((r) => (r.ok ? r.json() : []))
-            .then((s) => setAuditSessions(s || []))
-            .catch((err) => console.warn("history:", err));
-
-
-    }, [token]);
+        void restoreAudit();
+        void refreshCatalog(signal);
+        void refreshAuditHistory(signal);
+        void loadPolicies(signal);
+        return () => controller.abort();
+    }, [token, reloadWorkspace, applyAudit, refreshAuditHistory, refreshCatalog, loadPolicies]);
 
     useEffect(() => {
-        if (!token || !me || !entered || dataLoading) return;
+        if (!me || !entered || dataLoading || startupError) return;
         try {
             sessionStorage.setItem(`migration-desk:workspace:${me.id}`, JSON.stringify({page, group, auditId: currentSessionId}));
         } catch { /* Session storage can be unavailable in private contexts. */ }
-    }, [token, me, entered, dataLoading, page, group, currentSessionId]);
-
-    const loadPolicies = async () => {
-        const response = await apiFetch("/api/v1/criteria/groups");
-        if (!response.ok) throw new Error("Не удалось загрузить политики групп");
-        setPolicies(await response.json());
-    };
-    useEffect(() => {
-        if (token) loadPolicies().catch(e => setError(e.message)).finally(() => setLoadingPolicies(false));
-    }, [token]);
+    }, [me, entered, dataLoading, startupError, page, group, currentSessionId]);
 
     useEffect(() => {
         if (!loadingPolicies && policies.length && !policies.some(policy => policy.group_name === group)) setGroup("Общий");
@@ -288,23 +350,35 @@ function App() {
         <div className="panel group-selector" style={{marginBottom: 20}}>
             <label>Группа рабочих мест
                 <select className="search" value={group} disabled={loadingPolicies} onChange={e => setGroup(e.target.value)} style={{marginLeft: 16}}>
+                    {!policies.length && <option value={group}>{loadingPolicies ? "Загружаем группы…" : "Группы недоступны"}</option>}
                     {policies.map(p => <option key={p.group_name}>{p.group_name}</option>)}
                 </select>
             </label>
+            {policyLoadError && <div className="inline-error" role="alert">
+                <p>{policyLoadError}</p><button className="ghost-btn" onClick={() => loadPolicies()}>Повторить загрузку групп</button>
+            </div>}
             {canEdit && <div style={{display:"flex", gap:12, marginTop:12}}>
                 <input className="search" aria-label="Новая группа" placeholder="Название новой группы" value={newGroup} onChange={e => setNewGroup(e.target.value)} maxLength={120} />
-                <button className="ghost-btn" onClick={async () => {
+                <button className="ghost-btn" disabled={creatingGroup || loadingPolicies || !newGroup.trim()} onClick={async () => {
                     const name = newGroup.trim();
                     if (!name) return;
                     if (policies.some(p => p.group_name === name)) { setGroup(name); setNewGroup(""); return; }
+                    setCreatingGroup(true);
+                    setError("");
                     try {
                         const res = await apiFetch("/api/v1/criteria/groups", {
                             method:"POST", headers:{"Content-Type":"application/json"},
                             body:JSON.stringify({name})
                         });
-                        if (!res.ok) throw new Error("Не удалось создать группу");
-                        await loadPolicies(); setGroup(name); setNewGroup("");
+                        const created = await readResponse(res, "Не удалось создать группу");
+                        ++policyRequest.current;
+                        setLoadingPolicies(false);
+                        setPolicies(previous => previous.some(item => item.group_name === created.group_name)
+                            ? previous : [...previous, created].sort((a, b) => a.group_name.localeCompare(b.group_name, "ru")));
+                        setGroup(created.group_name);
+                        setNewGroup("");
                     } catch (e) { setError(e.message); }
+                    finally { setCreatingGroup(false); }
                 }}>Создать группу</button>
             </div>}
             <p>Политика применяется к рабочим местам этого подразделения в реестре. У каждой группы свои пороги, веса и правила ПО.</p>
@@ -335,82 +409,86 @@ function App() {
         rows.filter((r) => r.wave === w),
     ]);
 
-    const openAudit = async id => {
-        const response = await apiFetch(`/api/v1/audit/history/${id}`);
-        if (!response.ok) throw new Error("Не удалось открыть сохранённую проверку");
-        const audit = await response.json();
-        setFleet(mapServerWorkstations(audit.workstations));
-        setCurrentSessionId(audit.id);
-        setActiveAudit({id: audit.id, target: audit.target_os_name, version: audit.rules_version, source: audit.source_audit_id, summary: audit.summary});
-        setSelected(null);
-    };
-
-    const refreshAuditHistory = async () => {
-        const history = await apiFetch("/api/v1/audit/history");
-        if (history.ok) setAuditSessions(await history.json());
-    };
-
     const selectAudit = async id => {
-        setDataLoading(true); setError("");
-        try { await openAudit(id); }
-        catch (failure) { setError(failure.message); }
-        finally { setDataLoading(false); }
+        if (getToken() !== token) return false;
+        ++auditIntent.current;
+        selectingAudit.current?.abort();
+        const controller = new AbortController();
+        selectingAudit.current = controller;
+        const live = () => !controller.signal.aborted && getToken() === token;
+        setDataLoading(true);
+        setError("");
+        try {
+            const response = await apiFetch(`/api/v1/audit/history/${id}`, { signal: controller.signal });
+            const audit = await readResponse(response, "Не удалось открыть сохранённую проверку");
+            if (!live()) return false;
+            applyAudit(audit);
+            setAuditNotice(previous => previous?.id === audit.id ? null : previous);
+            return true;
+        } catch (failure) {
+            if (live()) setError(failure.message);
+            return false;
+        } finally {
+            if (live()) setDataLoading(false);
+        }
+    };
+
+    const openCreatedAudit = async (id, intended) => {
+        if (getToken() !== token) return;
+        const opened = auditIntent.current === intended && await selectAudit(id);
+        if (!opened && getToken() === token) setAuditNotice({ id });
+        await refreshAuditHistory();
     };
 
     const recheckAudit = async () => {
-        if (!activeAudit || rechecking || uploading) return;
-        setRechecking(true); setError("");
+        if (!activeAudit || writeInProgress.current) return;
+        const intended = auditIntent.current;
+        writeInProgress.current = true;
+        setRechecking(true);
+        setError("");
         try {
             const response = await apiFetch(`/api/v1/audit/history/${activeAudit.id}/recheck`, {
                 method: "POST", headers: {"Content-Type":"application/json"}, body: "{}",
             });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.message || "Не удалось повторить проверку");
-            await openAudit(data.id);
-            await refreshAuditHistory();
+            const data = await readResponse(response, "Не удалось повторить проверку");
+            await openCreatedAudit(data.id, intended);
         } catch (failure) { setError(failure.message); }
-        finally { setRechecking(false); }
-    };
-
-    /* ─────────── загрузка аудита ─────────── */
-    const upload = async (e) => {
-        const f = e.target.files[0];
-        e.target.value = "";
-        return uploadFile(f);
-    };
-
-    const uploadFile = async f => {
-        if (!f) return;
-        setUploading(true);
-        let uploadedId = null;
-        try {
-            setError("");
-            const formData = new FormData();
-            formData.append("file", f);
-            formData.append("target_os", fallbackTarget);
-
-            const res = await apiFetch("/api/v1/audit/upload", {
-                method: "POST",
-                body: formData,
-            });
-
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(typeof err.detail === "string" ? err.detail : err.error?.message || "Ошибка при аудите на сервере");
-            }
-
-            const data = await res.json();
-            uploadedId = data.id;
-            await openAudit(data.id);
-            setScanKey((k) => k + 1);
-
-            await refreshAuditHistory();
-            await loadPolicies();
-        } catch (err) {
-            setError(err.message);
+        finally {
+            writeInProgress.current = false;
+            setRechecking(false);
         }
-        setUploading(false);
-        return uploadedId;
+    };
+
+    const upload = async event => {
+        const file = event.target.files[0];
+        event.target.value = "";
+        return uploadFile(file);
+    };
+
+    const uploadFile = async file => {
+        if (!file || writeInProgress.current) return null;
+        const intended = auditIntent.current;
+        writeInProgress.current = true;
+        setUploading(true);
+        setError("");
+        try {
+            const body = new FormData();
+            body.append("file", file);
+            body.append("target_os", fallbackTarget);
+            const response = await apiFetch("/api/v1/audit/upload", { method: "POST", body });
+            const data = await readResponse(response, "Не удалось проверить реестр");
+            if (getToken() !== token) return null;
+            await openCreatedAudit(data.id, intended);
+            setScanKey(value => value + 1);
+            await loadPolicies();
+            return getToken() === token ? data.id : null;
+        } catch (failure) {
+            setError(failure.message);
+            return null;
+        } finally {
+            writeInProgress.current = false;
+            setUploading(false);
+        }
     };
 
     /* ─────────── сохранение весов на сервер ─────────── */
@@ -421,8 +499,9 @@ function App() {
             const res = await apiFetch("/api/v1/criteria/groups?group=" + encodeURIComponent(group), {
                 method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(policyValues(draft))
             });
-            const saved = await res.json();
-            if (!res.ok) throw new Error(typeof saved.detail === "string" ? saved.detail : "Проверьте значения критериев группы");
+            const saved = await readResponse(res, "Проверьте значения критериев группы");
+            ++policyRequest.current;
+            setLoadingPolicies(false);
             setPolicies(previous => previous.map(policy => policy.group_name === group ? saved : policy));
             setPolicyDrafts(previous => {
                 const next = new Map(previous);
@@ -454,18 +533,6 @@ function App() {
         );
 
 
-    /* ─────────── guard ─────────── */
-    if (!token) {
-        return (
-            <LoginScreen
-                onLogin={(t) => {
-                    localStorage.setItem("alrosa_token", t);
-                    setToken(t);
-                }}
-            />
-        );
-    }
-
     const isAdmin = me?.role === "admin"; // 🆕 Отдельный флаг для админа
 
     return (
@@ -473,6 +540,8 @@ function App() {
             <a className="skip-link" href="#main-content">К содержимому</a>
             {!entered && (
                 <Welcome
+                    error={startupError}
+                    onRetry={() => setReloadWorkspace(value => value + 1)}
                     onEnter={(mode) => {
                         setPage(mode);
                         setEntered(true);
@@ -518,13 +587,10 @@ function App() {
                         className="ghost-btn"
                         style={{ padding: "4px 8px", fontSize: 11 }}
                         onClick={() => {
-                            localStorage.removeItem("alrosa_token");
-                            if (me) sessionStorage.removeItem(`migration-desk:workspace:${me.id}`);
-                            setToken(null);
-                            setMe(null); setFleet([]); setCurrentSessionId(null); setActiveAudit(null); setAuditSessions([]); setEntered(false);
-                            setGroup("Общий"); setPolicyDrafts(new Map()); setDataLoading(true); setLoadingPolicies(true);
-                            clearClarificationDrafts();
-                            clearPlanDrafts();
+                            selectingAudit.current?.abort();
+                            try { if (me) sessionStorage.removeItem(`migration-desk:workspace:${me.id}`); }
+                            catch { /* Signing out still works without session storage. */ }
+                            onLogout();
                         }}
                     >
                         Выйти
@@ -541,6 +607,19 @@ function App() {
                 </header>
 
                 <div className="page" key={page}>
+                    {startupError && <div className="inline-error" role="alert">
+                        <p>{startupError}</p><button className="ghost-btn" onClick={() => setReloadWorkspace(value => value + 1)}>Повторить загрузку</button>
+                    </div>}
+                    {historyError && (page === "dashboard" || page === "assistant") && <div className="inline-error" role="alert">
+                        <p>{historyError}</p><button className="ghost-btn" onClick={() => refreshAuditHistory()}>Обновить историю</button>
+                    </div>}
+                    {catalogError && <div className="inline-error" role="alert">
+                        <p>{catalogError}</p><button className="ghost-btn" onClick={() => refreshCatalog()}>Обновить справочники</button>
+                    </div>}
+                    {auditNotice && <div className="inline-error" role="status">
+                        <p>Проверка №{auditNotice.id} сохранена.</p>
+                        <button className="ghost-btn" onClick={() => selectAudit(auditNotice.id)}>Открыть проверку</button>
+                    </div>}
                     {error && <div className="error" role="alert">{error}</div>}
                     {page === "assistant" && me && <Assistant owner={me.id} showcase={me.showcase} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={currentSessionId} auditSessions={auditSessions} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
                     {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={department => { setStationFilter({department}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
@@ -566,7 +645,7 @@ function App() {
                                 hint="Предпросмотр текущей политики. История аудитов сохраняет результат на момент загрузки."
                                 className="group-criteria-panel"
                                 action={canEdit && settings && <button type="button" className="primary-btn" onClick={saveCriteria}
-                                    disabled={savingPolicy || dataLoading || !policyDrafts.has(group)}>
+                                    disabled={savingPolicy || dataLoading || loadingPolicies || !osProfiles.length || !policyDrafts.has(group)}>
                                     {savingPolicy ? "Сохраняем…" : "Сохранить политику группы"}
                                 </button>}
                             >
@@ -575,7 +654,7 @@ function App() {
                                     set={setCriteria}
                                     osProfiles={osProfiles}
                                     fallbackTarget={fallbackTarget}
-                                    canEdit={canEdit && Boolean(settings)}
+                                    canEdit={canEdit && Boolean(settings) && osProfiles.length > 0}
                                 />}
                             </Panel>
                             <Panel

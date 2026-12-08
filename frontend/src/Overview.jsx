@@ -39,7 +39,7 @@ export default function Overview({ rows, blockers, audit, history, rechecking, o
       {compare && <p>По сравнению с проверкой №{previous.id}: соответствуют правилам {previous.summary.ready} → {audit.summary.ready}, требуют подготовки {previous.summary.upgrade_required} → {audit.summary.upgrade_required}, с ограничениями {previous.summary.blocked} → {audit.summary.blocked}.</p>}
     </div>
     <div className="tools audit-history-controls">
-      <label>История проверок <select className="search" value={audit?.id || ''} disabled={rechecking} onChange={event => onSelectAudit(Number(event.target.value))}>
+      <label>История проверок <select className="search" value={audit?.id || ''} onChange={event => onSelectAudit(Number(event.target.value))}>
         {!history.some(item => item.id === audit?.id) && <option value={audit?.id || ''}>Проверка №{audit?.id}</option>}
         {history.map(item => <option key={item.id} value={item.id}>№{item.id} · {item.filename}</option>)}
       </select></label>
