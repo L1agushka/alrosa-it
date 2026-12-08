@@ -3,10 +3,10 @@ import { apiFetch } from './api';
 
 const filters = [
   ['all', 'Все изменения'], ['worse', 'Статус ухудшился'], ['improved', 'Статус улучшился'],
-  ['added', 'Добавлены'], ['removed', 'Удалены'], ['details', 'Изменились данные или замечания'],
+  ['added', 'Добавлены'], ['removed', 'Удалены'], ['details', 'Изменились данные, ОС или замечания'],
 ];
 const statuses = { ready: 'Соответствует правилам', upgrade_required: 'Требует подготовки', blocked: 'Есть блокировки' };
-const fields = { department: 'Подразделение', current_os: 'Текущая ОС', ram_gb: 'ОЗУ', cpu_cores: 'Ядра', disk_gb: 'Диск', installed_software: 'Список ПО' };
+const fields = { department: 'Подразделение', current_os: 'Установленная ОС', target_os: 'Целевая ОС', ram_gb: 'ОЗУ', cpu_cores: 'Ядра', disk_gb: 'Диск', installed_software: 'Список ПО' };
 
 function reasonList(items) {
   return items.length ? <ul>{items.map(item => <li key={item}>{item}</li>)}</ul> : <p className="muted">Замечаний в этой проверке нет.</p>;
@@ -32,7 +32,7 @@ export default function AuditComparison({ audit, rows, onPick }) {
     })
       .then(async response => {
         const data = await response.json();
-        if (!response.ok) throw new Error(data.message || 'Не удалось сравнить проверки.');
+        if (!response.ok) throw new Error(data.error?.message || 'Не удалось сравнить проверки.');
         if (!controller.signal.aborted) setResult({ key: requestKey, data });
       })
       .catch(error => {
@@ -64,8 +64,11 @@ export default function AuditComparison({ audit, rows, onPick }) {
           const group = oldGroup && newGroup && oldGroup !== newGroup ? `${oldGroup} → ${newGroup}` : newGroup || oldGroup;
           return <li className="comparison-item" key={row.workstation_id}>
             <div><strong>{row.workstation_id}</strong><small>{group}</small></div>
-            <div><span>{statuses[row.status_before] || '—'} → {statuses[row.status_after] || '—'}</span>
+            <div><span>{row.status_before === row.status_after
+              ? statuses[row.status_before] || 'Нет оценки'
+              : `${statuses[row.status_before] || '—'} → ${statuses[row.status_after] || '—'}`}</span>
               {row.changed_fields.length > 0 && <small>{row.changed_fields.map(field => fields[field]).join(', ')}</small>}
+              {row.changed_fields.includes('target_os') && <small>{row.target_os_before} → {row.target_os_after}</small>}
             </div>
             {station && <button type="button" className="text-button" onClick={() => onPick(station)}>Карточка места</button>}
             <details className="comparison-reasons"><summary>Замечания до и после</summary><div>

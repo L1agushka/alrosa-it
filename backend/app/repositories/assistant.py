@@ -7,7 +7,7 @@ from sqlalchemy import select, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from ..domain.errors import AuditError
-from ..models import AuditSession, Workstation, Assessment, AssessmentBlocker
+from ..models import AuditSession, Workstation, Assessment, AssessmentBlocker, OperatingSystem
 from ..models.assistant import Conversation, AssistantTurn, AssistantBudget, ConditionRevision, AssistantMaterial
 from ..schemas.migration_conditions import Conditions, ConditionsRevision
 from ..schemas.assistant import ConversationRead, TurnRead
@@ -75,6 +75,15 @@ class AssistantRepository:
             .where(Workstation.audit_session_id == audit_id)
             .group_by(Workstation.department, Assessment.status)
             .order_by(Workstation.department, Assessment.status)).all()
+        target_breakdown = self.db.execute(
+            select(OperatingSystem.name, func.count(Assessment.id))
+            .select_from(Workstation)
+            .join(Assessment, Assessment.workstation_id == Workstation.id)
+            .join(OperatingSystem, OperatingSystem.id == Assessment.target_os_id)
+            .where(Workstation.audit_session_id == audit_id)
+            .group_by(OperatingSystem.name)
+            .order_by(func.count(Assessment.id).desc(), OperatingSystem.name)
+        ).all()
         obstacles = self.db.execute(select(AssessmentBlocker.message,
                 func.count(func.distinct(Workstation.id)))
             .join(Assessment, Assessment.id == AssessmentBlocker.assessment_id)
@@ -83,6 +92,7 @@ class AssistantRepository:
             .order_by(func.count(func.distinct(Workstation.id)).desc(), AssessmentBlocker.message).limit(5)).all()
         return {"audit_id": audit.id, "filename": audit.filename, "summary": audit.summary, "rules_version": audit.rules_version,
                 "target_os": audit.target_os_name,
+                "target_os_breakdown": [{"name": name, "count": count} for name, count in target_breakdown],
                 "groups": [{"name": name, "count": count} for name, count in groups],
                 "software_issues": [{"reason": message, "occurrences": count} for message, count in issues],
                 "distribution": [{"department": name or "Без подразделения", "status": status.value if status else "unassessed", "count": count}

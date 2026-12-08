@@ -200,8 +200,14 @@ def build_migration_map(context: dict) -> dict:
         edge("join:"+status, "action:"+status, "verify", [[center,544],[center,594],[480,594],[480,650]])
     node("verify", "Контрольная проверка", "Повторно проверить правила и подтвердить рабочие сценарии каждого подразделения",
          240, 650, 480, 140, planned=True)
-    target_label = "ОС проверки: " + context.get("target_os", "не указана") + ". Версии и офис подтвердить для каждой группы."
-    node("target", "Целевая среда", target_label, 240, 850, 480, 154, planned=True, accent=True)
+    targets = context.get("target_os_breakdown", [])
+    if targets:
+        target_label = " · ".join(f"{item['name'][:64]} ({item['count']} АРМ)" for item in targets[:3])
+        if len(targets) > 3:
+            target_label += f"; ещё {len(targets) - 3} в реестре ответа"
+    else:
+        target_label = context.get("target_os", "не указана")
+    node("target", "Целевые ОС по сохранённой проверке", target_label, 120, 850, 720, 154, planned=True, accent=True)
     edge("target", "verify", "target", [[480,790],[480,850]])
     missing = sum(row["count"] for row in rows if row["status"] == "unassessed")
     note = f"Проверка №{context['audit_id']}. Сплошные блоки — результаты правил; пунктир — предстоящие действия. Переход ещё не выполнен."

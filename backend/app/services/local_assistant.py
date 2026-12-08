@@ -11,11 +11,17 @@ EDIT = re.compile(
 
 def offline_answer(message: str, context: dict) -> MigrationAnswer:
     has_audit = bool(context.get("audit_id"))
+    targets = context.get("target_os_breakdown", [])
+    target_label = context.get("target_os") or "Уточните целевую ОС и офисное ПО"
+    if len(targets) == 1:
+        target_label = targets[0]["name"]
+    elif len(targets) > 1:
+        target_label = "В проверке несколько целевых ОС. Сверьте целевую среду каждого подразделения."
     diagram = MigrationDiagram(title="План проверки", layout="migration_path", nodes=[
         DiagramNode(id="current", stage="current", label="Сохранённый реестр рабочих мест" if has_audit else "Подключите реестр для расчёта", state="known" if has_audit else "unknown"),
         DiagramNode(id="checks", stage="checks", label="Подтвердите версии приложений, рабочие сценарии и периферию", state="proposed"),
         DiagramNode(id="preparation", stage="preparation", label="Устраните замечания и проверьте выбранные замены", state="proposed"),
-        DiagramNode(id="target", stage="target", label=str(context.get("target_os") or "Уточните целевую ОС и офисное ПО")[:160], state="proposed"),
+        DiagramNode(id="target", stage="target", label=target_label[:160], state="proposed"),
     ])
     match = EDIT.fullmatch(message.strip())
     if match and has_audit:

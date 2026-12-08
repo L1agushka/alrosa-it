@@ -190,8 +190,14 @@ class ApplyChanges(StrictModel):
     expected_base_audit_id: int = Field(gt=0)
 
 
+class AuditTargetCount(StrictModel):
+    name: str
+    count: int = Field(gt=0)
+
+
 class TurnAuditSource(StrictModel):
     audit_id: int
     target_os: str
     rules_version: int
     summary: AuditSessionSummary | None
+    target_os_breakdown: list[AuditTargetCount] = Field(default_factory=list)

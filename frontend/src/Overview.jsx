@@ -29,10 +29,12 @@ export default function Overview({ rows, blockers, audit, history, rechecking, o
   const metrics = [['В реестре', rows.length], ['Соответствуют правилам', rows.filter(r => r.status === 'Готов').length], ['Требуют подготовки', rows.filter(r => r.status === 'Частично').length], ['С ограничениями', rows.filter(r => r.status === 'Не готов').length]];
   const previous = history.find(item => item.id === audit?.source);
   const compare = previous?.summary && audit?.summary;
+  const targets = [...new Set(rows.map(row => row.targetOs).filter(Boolean))];
+  const targetText = targets.length > 1 ? `Целевых ОС: ${targets.length}` : targets[0] || audit?.target;
   return <div className="overview-workspace">
     <div className="overview-intro"><div><h2>Подготовка подразделений</h2><p>Найдите ограничения, проверьте причины и определите следующую очередь перехода.</p></div><button className="ghost-btn" onClick={onReport}>Открыть отчёт<Icon name="arrow"/></button></div>
     <dl className="summary-strip">{metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{new Intl.NumberFormat('ru').format(value)}</dd></div>)}</dl>
-    <div className="preview-context"><span>Проверка №{audit?.id} · {audit?.target}</span>
+    <div className="preview-context"><span>Проверка №{audit?.id} · {targetText}</span>
       {audit?.version === 1 && <p>Проверка по прежним правилам. Повторите её, чтобы учесть неизвестные программы и необходимые замены.</p>}
       {compare && <p>По сравнению с проверкой №{previous.id}: соответствуют правилам {previous.summary.ready} → {audit.summary.ready}, требуют подготовки {previous.summary.upgrade_required} → {audit.summary.upgrade_required}, с ограничениями {previous.summary.blocked} → {audit.summary.blocked}.</p>}
     </div>

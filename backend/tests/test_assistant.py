@@ -309,7 +309,8 @@ def test_prompt_edit_preview_apply_and_idempotency(editable):
     assert scene['pages'][0]['id'] == 'migration-map'
     source = client.get(f'/api/v1/assistant/conversations/{id_}/turns/{turn}/source').json()
     assert source['audit_id'] == base
-    assert set(source) == {'audit_id', 'target_os', 'rules_version', 'summary'}
+    assert set(source) == {'audit_id', 'target_os', 'rules_version', 'summary', 'target_os_breakdown'}
+    assert sum(target['count'] for target in source['target_os_breakdown']) == 2
     again=client.post(path,json={'expected_base_audit_id':base})
     assert again.json()['audit_id'] == new_id
     assert again.json()['already_applied'] is True

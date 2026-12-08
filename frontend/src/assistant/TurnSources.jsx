@@ -26,7 +26,10 @@ export default function TurnSources({ chatId, turn }) {
     {open && auditId && <section aria-label="Сохранённая сводка проверки">
       {!source && !error && <p role="status">Загружаем сводку…</p>}
       {error && <p role="alert">{error} <button className="text-button" onClick={() => setRetry(value => value+1)}>Повторить</button></p>}
-      {source && <><p>{source.target_os} · версия правил {source.rules_version}</p>{source.summary &&
+      {source && <><p>Версия правил {source.rules_version}</p>
+        {source.target_os_breakdown?.length ? <ul aria-label="Целевые ОС проверки">{source.target_os_breakdown.map(({name, count}) => (
+          <li key={name}>{name} · {count} АРМ</li>
+        ))}</ul> : <p>ОС по умолчанию — {source.target_os}</p>}{source.summary &&
         <p>{source.summary.total} мест: {source.summary.ready} соответствуют правилам, {source.summary.upgrade_required} требуют подготовки, {source.summary.blocked} с блокировкой.</p>}</>}
     </section>}
     {turn.response.facts?.length > 0 && <><p>Что ассистент учёл из диалога</p><ul>{turn.response.facts.map((fact,index) => <li key={index}>{fact}</li>)}</ul></>}

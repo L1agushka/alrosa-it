@@ -14,6 +14,8 @@ class ChangedWorkstation(BaseModel):
     department_after: str | None
     status_before: Status | None
     status_after: Status | None
+    target_os_before: str | None = None
+    target_os_after: str | None = None
     kind: ChangeKind
     changed_fields: list[str]
     reasons_before: list[str]

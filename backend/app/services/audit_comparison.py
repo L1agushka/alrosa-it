@@ -18,6 +18,12 @@ def installed(row: WorkstationRead) -> set[str]:
     return {name.strip().casefold() for name in row.installed_software or []}
 
 
+def assessed_target(row: WorkstationRead | None, fallback: str) -> str | None:
+    if row and row.assessment:
+        return row.assessment.target_os_name or fallback
+    return None
+
+
 def compare_audits(
     current: AuditSessionRead,
     source: AuditSessionRead,
@@ -39,6 +45,8 @@ def compare_audits(
         old, new = before.get(workstation_id), after.get(workstation_id)
         old_status = old.assessment.status.value if old and old.assessment else None
         new_status = new.assessment.status.value if new and new.assessment else None
+        old_target = assessed_target(old, source.target_os_name)
+        new_target = assessed_target(new, current.target_os_name)
         old_reasons, new_reasons = reasons(old), reasons(new)
         fields = []
         if old is None:
@@ -51,6 +59,8 @@ def compare_audits(
                     fields.append(field)
             if installed(old) != installed(new):
                 fields.append("installed_software")
+            if old_target is not None and new_target is not None and old_target != new_target:
+                fields.append("target_os")
             if old_status is not None and new_status is not None and old_status != new_status:
                 change = "worse" if STATUS_ORDER[new_status] > STATUS_ORDER[old_status] else "improved"
             elif fields or old_status != new_status or (same_rules_version and old_reasons != new_reasons):
@@ -71,6 +81,8 @@ def compare_audits(
             department_after=new_group,
             status_before=old_status,
             status_after=new_status,
+            target_os_before=old_target,
+            target_os_after=new_target,
             kind=change,
             changed_fields=fields,
             reasons_before=old_reasons,

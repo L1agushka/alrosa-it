@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.core.database import SessionLocal
 from app.models import GroupPolicy, AuditSession
+from app.models.assistant import Conversation
+from app.core.config import settings
 from app.schemas.group_policy import PolicySettings
 
 
@@ -41,7 +43,7 @@ def upload(client, groups, software="special-app", ram=8):
     return response.json()
 
 
-def test_group_os_and_hardware_persist_and_apply_to_same_inventory(client, groups):
+def test_group_os_and_hardware_persist_and_apply_to_same_inventory(client, groups, monkeypatch):
     default_target = "Astra Linux Special Edition 1.7"
     targets = client.get("/api/v1/catalog/os").json()
     other_target = next(item["name"] for item in targets if item["name"] != default_target)
@@ -63,11 +65,40 @@ def test_group_os_and_hardware_persist_and_apply_to_same_inventory(client, group
 
     invalid = client.put("/api/v1/criteria/groups", params=params, json={"target_os": "Unknown operating system"})
     assert invalid.status_code == 422
-    assert client.put("/api/v1/criteria/groups", params=params, json={"target_os": None, "minRam": 16}).status_code == 200
+    assert client.put("/api/v1/criteria/groups", params=params, json={"target_os": None, "minRam": 32}).status_code == 200
     again = client.post(f"/api/v1/audit/history/{payload['id']}/recheck", json={}).json()
     new_rows = client.get(f"/api/v1/audit/history/{again['id']}").json()["workstations"]
     assert all(row["assessment"]["target_os_name"] == default_target for row in new_rows)
     assert client.get(f"/api/v1/audit/history/{payload['id']}").json()["workstations"] == rows
+
+    compare = client.post(f"/api/v1/audit/history/{again['id']}/comparison", json={}).json()
+    assert compare["unchanged"] == 1
+    changed, = compare["rows"]
+    assert changed["kind"] == "details"
+    assert changed["changed_fields"] == ["target_os"]
+    assert changed["status_before"] == changed["status_after"]
+    assert changed["target_os_before"] == other_target
+    assert changed["target_os_after"] == default_target
+
+    monkeypatch.setattr(settings, "assistant_local_model_enabled", False)
+    created = client.post("/api/v1/assistant/conversations", json={"audit_session_id": payload["id"]})
+    assert created.status_code == 201, created.text
+    conversation = created.json()["id"]
+    try:
+        path = f"/api/v1/assistant/conversations/{conversation}"
+        response = client.post(f"{path}/turns", json={"message": "Какие целевые ОС используются?", "request_id": str(uuid.uuid4())})
+        assert response.status_code == 200, response.text
+        turn = response.json()["id"]
+        source = client.get(f"{path}/turns/{turn}/source").json()
+        assert source["audit_id"] == payload["id"]
+        assert {row["name"]: row["count"] for row in source["target_os_breakdown"]} == {default_target: 1, other_target: 1}
+        scene = client.get(f"{path}/diagram/{turn}").json()["scene"]
+        body = next(box["text"] for box in scene["pages"][0]["boxes"] if box["id"] == "body:target")
+        target_text = " ".join(body.split())
+        assert default_target in target_text and other_target in target_text
+    finally:
+        with SessionLocal.begin() as db:
+            db.delete(db.get(Conversation, conversation))
 
 
 def test_rule_csv_exports_and_imports_same_rules_without_formula_execution(client, groups):

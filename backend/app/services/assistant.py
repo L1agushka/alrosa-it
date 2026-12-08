@@ -105,7 +105,8 @@ class AssistantService:
             raise AuditError("source_unavailable", "К этому ответу не привязана проверка", 404)
         context = self.repository.audit_context(turn.base_audit_id, owner_id, admin)
         return TurnAuditSource(audit_id=context["audit_id"], target_os=context["target_os"],
-                               rules_version=context["rules_version"], summary=context["summary"])
+                               rules_version=context["rules_version"], summary=context["summary"],
+                               target_os_breakdown=context["target_os_breakdown"])
 
     def save_conditions(self, id_: str, owner_id: int, command: ConditionsCommand) -> ConditionsRevision:
         with self.work:
