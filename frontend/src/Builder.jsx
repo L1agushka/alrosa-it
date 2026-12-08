@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StatusBadge } from "./ui";
+import { effectiveCriteria } from "./groupCriteria";
 
 /* ───────── данные ───────── */
 const parts = {
@@ -173,7 +174,19 @@ function Scene({ sel, tab, open, setTab, watts, psu }) {
 }
 
 /* ───────── страница ───────── */
-export default function Builder({ criteria }) {
+const disks = [
+  {gb: 256, price: 2600}, {gb: 512, price: 4200}, {gb: 1024, price: 6800}, {gb: 2048, price: 12500},
+];
+const memoryCompatible = (cpu, ram) => cpu.name === "Ryzen 5 5600" ? ram.name.includes("DDR4")
+  : cpu.name === "Ryzen 9 7950X" ? ram.name.includes("DDR5") : true;
+
+export default function Builder({ policies, initialGroup, osProfiles, fallbackTarget }) {
+  const [group, setGroup] = useState(initialGroup);
+  const [diskIndex, setDiskIndex] = useState(0);
+  const [notice, setNotice] = useState("");
+  const policy = policies.find(item => item.group_name === group) || policies[0];
+  const criteria = useMemo(() => effectiveCriteria(policy?.settings, osProfiles, fallbackTarget), [policy, osProfiles, fallbackTarget]);
+  const disk = disks[diskIndex];
   const [sel, setSel] = useState({ cpu: 1, gpu: 1, ram: 1 });
   const [tab, setTab] = useState("cpu");
   const [open, setOpen] = useState(false);
@@ -182,34 +195,41 @@ export default function Builder({ criteria }) {
   const s = useMemo(() => {
     const watts = cpu.w + gpu.w + ram.w + 60;
     const okRam = ram.gb >= criteria.minRam, okCpu = cpu.cores >= criteria.minCores;
-    const score = Math.round((Math.min(1, ram.gb / (criteria.minRam * 2)) * 0.5 + Math.min(1, cpu.cores / criteria.minCores) * 0.5) * 100);
+    const okDisk = disk.gb >= criteria.minDisk, okMemory = memoryCompatible(cpu, ram);
+    const passed = [okRam && okMemory, okCpu, okDisk].filter(Boolean).length;
+    const score = Math.round(passed * 100 / 3);
     return {
-      watts, psu: Math.ceil((watts * 1.4) / 50) * 50, price: cpu.price + gpu.price + ram.price, okRam, okCpu, score,
-      office: Math.round(cpu.perf * 0.5 + ram.perf * 0.4 + gpu.perf * 0.1), gaming: Math.round(cpu.perf * 0.3 + gpu.perf * 0.6 + ram.perf * 0.1),
-      status: !okRam || !okCpu ? "Не готов" : ram.gb < criteria.minRam * 2 ? "Частично" : "Готов",
+      watts, psu: Math.ceil((watts * 1.4) / 50) * 50, price: cpu.price + gpu.price + ram.price + disk.price, okRam, okCpu, okDisk, okMemory, score,
+      status: passed === 3 ? "Готов" : "Не готов",
     };
-  }, [cpu, gpu, ram, criteria]);
+  }, [cpu, gpu, ram, disk, criteria]);
 
   const score = useTween(s.score), watts = useTween(s.watts), price = useTween(s.price);
   const C = 2 * Math.PI * 34;
   const tone = s.status === "Готов" ? "ok" : s.status === "Частично" ? "warn" : "bad";
-  const text = {
-    "Готов": "Сборка проходит все критерии. Можно переводить на отечественную ОС.",
-    "Частично": "Критерии выполнены, но запас по памяти небольшой. Тяжёлое ПО будет работать медленно.",
-    "Не готов": "Сборка не проходит критерии. Замените отмеченные детали или нажмите «Подобрать».",
-  }[s.status];
+  const text = s.status === "Готов"
+    ? "ОЗУ, процессор и диск соответствуют политике отдела. Совместимость программ проверяется отдельно."
+    : "Один или несколько параметров не соответствуют требованиям группы.";
 
-  const cheapest = (cat, ok) => {
-    const items = parts[cat].items;
-    let best = -1;
-    items.forEach((it, i) => { if (ok(it) && (best < 0 || it.price < items[best].price)) best = i; });
-    return best < 0 ? items.length - 1 : best;
+  const auto = () => {
+    const candidates = parts.cpu.items.flatMap((processor, cpuIndex) => parts.ram.items.flatMap((memory, ramIndex) =>
+      processor.cores >= criteria.minCores && memory.gb >= criteria.minRam && memoryCompatible(processor, memory)
+        ? [{cpuIndex, ramIndex, price: processor.price + memory.price}] : []));
+    const best = candidates.sort((a, b) => a.price - b.price)[0];
+    const storage = disks.findIndex(item => item.gb >= criteria.minDisk);
+    if (!best || storage < 0) {
+      setNotice("В учебном каталоге нет сборки, которая закрывает все минимумы выбранной группы.");
+      return;
+    }
+    setSel({ cpu: best.cpuIndex, ram: best.ramIndex, gpu: 0 });
+    setDiskIndex(storage);
+    setNotice("Подобрана самая доступная сборка из учебного каталога.");
   };
-  const auto = () => setSel({ cpu: cheapest("cpu", (i) => i.cores >= criteria.minCores), gpu: 0, ram: cheapest("ram", (i) => i.gb >= criteria.minRam * 2) });
 
   const checks = [
-    ["Оперативная память", `${ram.gb} ГБ`, `от ${criteria.minRam} ГБ`, s.okRam],
+    ["Оперативная память", `${ram.gb} ГБ`, s.okMemory ? `от ${criteria.minRam} ГБ` : "Несовместимый тип памяти", s.okRam && s.okMemory],
     ["Ядра процессора", `${cpu.cores}`, `от ${criteria.minCores}`, s.okCpu],
+    ["Накопитель", `${disk.gb} ГБ`, `от ${criteria.minDisk} ГБ`, s.okDisk],
   ];
 
   return (
@@ -226,6 +246,15 @@ export default function Builder({ criteria }) {
       </div>
 
       <div className="bx-side">
+        <div className="builder-group">
+          <label className="login-field">Отдел для подбора
+            <select className="search" value={policy?.group_name || ""} onChange={event => {setGroup(event.target.value); setNotice("");}}>
+              {!policies.length && <option value="">Группы ещё загружаются</option>}
+              {policies.map(item => <option key={item.group_name}>{item.group_name}</option>)}
+            </select>
+          </label>
+          <p className="muted">Целевая ОС: {criteria.target_os || fallbackTarget}</p>
+        </div>
         <div className={`bx-verdict ${tone}`}>
           <svg viewBox="0 0 80 80" className="bx-ring">
             <circle cx="40" cy="40" r="34" className="bg" />
@@ -255,7 +284,7 @@ export default function Builder({ criteria }) {
 
         <div className="bx-opts" key={tab}>
           {parts[tab].items.map((it, i) => (
-            <button key={it.name} className={sel[tab] === i ? "on" : ""} style={{ "--i": i }} onClick={() => setSel({ ...sel, [tab]: i })}>
+            <button key={it.name} className={sel[tab] === i ? "on" : ""} style={{ "--i": i }} onClick={() => {setSel({ ...sel, [tab]: i }); setNotice("");}}>
               <span className="bx-o-main"><strong>{it.name}</strong><span>{it.spec}</span></span>
               <span className="bx-o-side"><b>{it.price.toLocaleString("ru-RU")} ₽</b><span>{it.w} Вт</span></span>
               <span className="bx-o-bar"><span style={{ width: `${it.perf}%` }} /></span>
@@ -263,19 +292,25 @@ export default function Builder({ criteria }) {
           ))}
         </div>
 
+        <label className="login-field">Объём накопителя
+          <select className="search" value={diskIndex} onChange={event => {setDiskIndex(Number(event.target.value)); setNotice("");}}>
+            {disks.map((item, index) => <option key={item.gb} value={index}>{item.gb} ГБ</option>)}
+          </select>
+        </label>
         <div className="bx-sum">
           <div><span>Потребление</span><strong>{Math.round(watts)} Вт</strong></div>
           <div><span>Блок питания</span><strong>от {s.psu} Вт</strong></div>
           <div><span>Стоимость</span><strong>{Math.round(price).toLocaleString("ru-RU")} ₽</strong></div>
         </div>
 
-        <div className="bx-meters">
-          {[["Офисные задачи", s.office], ["Графика и игры", s.gaming]].map(([l, v]) => (
-            <div key={l}><div><span>{l}</span><b>{v}</b></div><div className="progress"><span style={{ width: `${v}%`, transition: "width .7s var(--ease)", animation: "none" }} /></div></div>
-          ))}
-        </div>
-
-        <button className="primary-button bx-auto" onClick={auto}>Подобрать под критерии</button>
+        <button className="primary-button bx-auto" onClick={auto}>Подобрать для отдела</button>
+        {notice && <p role="status" className="muted">{notice}</p>}
+        <details className="builder-software">
+          <summary>Правила ПО для выбранного отдела</summary>
+          {policy?.rules?.length ? <ul>{policy.rules.map(rule => <li key={rule.id}>
+            <strong>{rule.software_name}</strong> · {rule.status === "blocker" ? "Блокирует переход" : rule.status === "native_ready" ? "Разрешено политикой" : "Требует действия"}
+          </li>)}</ul> : <p className="muted">Собственных правил у отдела пока нет.</p>}
+        </details>
       </div>
     </section>
   );

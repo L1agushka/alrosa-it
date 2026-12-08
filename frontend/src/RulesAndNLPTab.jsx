@@ -1,3 +1,4 @@
+import { download } from "./engine";
 import { useEffect, useState, useRef } from "react";
 import { Panel } from "./ui";
 import { apiFetch } from "./api.js";
@@ -144,17 +145,20 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
   const [rules, setRules] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fileNotice, setFileNotice] = useState("");
+  const [showImport, setShowImport] = useState(false);
+  const [editing, setEditing] = useState(null);
   const fileRef = useRef(null);
   const requestVersion = useRef(0);
 
   const loadRules = () => {
     apiFetch("/api/v1/policy/custom-rules?group=" + encodeURIComponent(group))
-        .then((r) => (r.ok ? r.json() : []))
+        .then(r => { if (!r.ok) throw new Error("Не удалось загрузить правила группы"); return r.json(); })
         .then((data) => {
           setRules(data || []);
           if (onRulesChanged) onRulesChanged(data || []);
         })
-        .catch((e) => console.error("Rules load error:", e));
+        .catch(e => setError(e.message));
   };
 
   useEffect(() => {
@@ -243,16 +247,17 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
     if (!confirm("Удалить правило?")) return;
     setBusy(true);
     apiFetch(`/api/v1/policy/custom-rules/${id}?group=${encodeURIComponent(group)}`, { method: "DELETE" })
-        .then(() => loadRules())
+        .then(response => { if (!response.ok) throw new Error("Не удалось удалить правило"); return loadRules(); })
         .catch((e) => setError(e.message))
         .finally(() => setBusy(false));
   };
 
-  const uploadJson = async (file) => {
+  const uploadRules = async (file) => {
     if (!file || !canEdit) return;
     setBusy(true);
     setError("");
     try {
+      setFileNotice("");
       const fd = new FormData();
       fd.append("file", file);
       const res = await apiFetch("/api/v1/policy/custom-rules/upload?group=" + encodeURIComponent(group), {
@@ -264,11 +269,8 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
         throw new Error(e.detail || "Ошибка загрузки");
       }
       const result = await res.json();
-      alert(
-          `Добавлено: ${result.added}\n` +
-          `Пропущено (дубли): ${result.skipped}` +
-          (result.errors?.length ? `\nОшибки:\n${result.errors.join("\n")}` : "")
-      );
+      setFileNotice(`Добавлено: ${result.added}. Дубли пропущены: ${result.skipped}.`);
+      setShowImport(false);
       loadRules();
     } catch (e) {
       setError(e.message);
@@ -277,20 +279,45 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
     }
   };
 
-  const exportJson = async () => {
-    const res = await apiFetch("/api/v1/policy/custom-rules/export?group=" + encodeURIComponent(group));
-    if (!res.ok) return;
-    const data = await res.json();
-    const blob = new Blob([JSON.stringify(data, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "custom_rules.json";
-    a.click();
-    URL.revokeObjectURL(url);
+  const exportRules = async format => {
+    setError("");
+    try {
+      const route = format === "csv" ? "export.csv" : "export";
+      const res = await apiFetch(`/api/v1/policy/custom-rules/${route}?group=${encodeURIComponent(group)}`);
+      if (!res.ok) throw new Error("Не удалось скачать правила");
+      if (format === "csv") {
+        const text = (await res.text()).replace(/^\uFEFF/, "");
+        download("software-rules.csv", text);
+      } else {
+        download("software-rules.json", JSON.stringify(await res.json(), null, 2), "application/json");
+      }
+    } catch (failure) { setError(failure.message); }
   };
+
+  async function saveRule(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setFileNotice("");
+    const form = Object.fromEntries(new FormData(event.currentTarget));
+    const suffix = editing.id ? "/" + encodeURIComponent(editing.id) : "";
+    try {
+      const response = await apiFetch(`/api/v1/policy/custom-rules${suffix}?group=${encodeURIComponent(group)}`, {
+        method: editing.id ? "PUT" : "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({...form, weight: Number(form.weight)}),
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new Error(typeof error?.detail === "string" ? error.detail : "Проверьте поля правила.");
+      }
+      setEditing(null);
+      setFileNotice("Правило сохранено.");
+      await loadRules();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+
 
   const candidates = nlpResult?.candidates || [];
   const activeStatusCfg = statusOptions.find((s) => s.value === customStatus) || statusOptions[1];
@@ -611,7 +638,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
         {/* 2. ПАНЕЛЬ УПРАВЛЕНИЯ ПРАВИЛАМИ */}
         <Panel
             title="Правила ПО выбранной группы"
-            hint="Управление правилами: пресеты, ручное создание, импорт/экспорт JSON"
+            hint="Добавьте правило вручную или перенесите список правил в CSV или JSON."
         >
           {error && <div className="error">{error}</div>}
 
@@ -635,26 +662,45 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
                     </button>
                 ))}
 
-                <button className="ghost-btn" disabled={busy} onClick={() => fileRef.current?.click()}>
-                  ⬆ Загрузить JSON
-                </button>
-                <input
-                    ref={fileRef}
-                    type="file"
-                    accept="application/json,.json"
-                    style={{ display: "none" }}
-                    onChange={(e) => {
-                      uploadJson(e.target.files?.[0]);
-                      e.target.value = "";
-                    }}
-                />
-
-                <button className="ghost-btn" onClick={exportJson}>
-                  ⬇ Скачать JSON
-                </button>
               </div>
           )}
-
+          <div className="rules-file-actions">
+            {canEdit && <>
+              <button className="primary-btn" disabled={busy || Boolean(editing)} onClick={() => setEditing({})}>Добавить правило</button>
+              <button className="ghost-btn" disabled={busy} aria-expanded={showImport} onClick={() => setShowImport(value => !value)}>Загрузить файл</button>
+              <input ref={fileRef} type="file" hidden
+                onChange={event => { uploadRules(event.target.files?.[0]); event.target.value = ""; }} />
+            </>}
+            <button className="ghost-btn" onClick={() => exportRules("csv")}>Скачать CSV</button>
+            <button className="ghost-btn" onClick={() => exportRules("json")}>Скачать JSON</button>
+          </div>
+          {showImport && <div className="rules-file-actions rules-file-choices">
+            {[["CSV", ".csv"], ["JSON", ".json"]].map(([label, extension]) => <button key={label} className="ghost-btn" disabled={busy}
+              onClick={() => { fileRef.current.accept = extension; fileRef.current.click(); }}>Выбрать {label}</button>)}
+          </div>}
+          <div className="rules-file-actions">
+            <a href="/templates/software-rules.csv" download>Шаблон CSV</a>
+            <a href="/templates/software-rules.json" download>Шаблон JSON</a>
+          </div>
+          {fileNotice && <p role="status">{fileNotice}</p>}
+          {editing && <form className="manual-rule-form" key={editing.id ?? "new"} aria-label="Редактор правила ПО" onSubmit={saveRule}>
+            <label className="login-field">Название программы<input className="search" name="software_name" maxLength={255} defaultValue={editing.software_name} required /></label>
+            <label className="login-field">Фрагмент названия для поиска<input className="search" name="pattern" maxLength={255} defaultValue={editing.pattern} required /></label>
+            <label className="login-field">Статус совместимости<select name="status" defaultValue={editing.status || "blocker"}>
+              {Object.entries({ blocker:"Блокирует", manual_check:"Нужна проверка", native_ready:"Совместимо", alternative:"Есть замена", alternative_available:"Доступен аналог", non_target:"Вне области перехода" }).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select></label>
+            <label className="login-field">Категория<input className="search" name="category" maxLength={255} defaultValue={editing.category || "Прочее"} /></label>
+            <label className="login-field">Рекомендованный аналог<input className="search" name="alternative" maxLength={500} defaultValue={editing.alternative || ""} /></label>
+            <label className="login-field">Вес<input className="search" type="number" name="weight" min={0} max={100} defaultValue={editing.weight ?? 50} required /></label>
+            <label className="login-field">Важность<select name="severity" defaultValue={editing.severity || "warning"}>
+              <option value="warning">Предупреждение</option><option value="blocker">Критическая</option><option value="info">Информация</option>
+            </select></label>
+            <label className="login-field">Комментарий<input className="search" name="note" maxLength={1000} defaultValue={editing.note || ""} /></label>
+            <div className="rules-file-actions">
+              <button className="primary-btn" disabled={busy}>Сохранить правило</button>
+              <button type="button" className="ghost-btn" disabled={busy} onClick={() => setEditing(null)}>Отмена</button>
+            </div>
+          </form>}
           <div className="table-wrapper">
             <table>
               <thead>
@@ -682,7 +728,8 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
                     {/* 🆕 Прячем кнопку удаления, если нет прав */}
                     {canEdit && (
                         <td style={{ textAlign: "right" }}>
-                          <button aria-label={`Удалить правило ${r.software_name}`} className="ghost-btn" style={{ padding: "3px 8px", color: "var(--bad)" }} onClick={() => handleDeleteRule(r.id)}>
+                          <button className="ghost-btn" type="button" disabled={busy} onClick={() => setEditing(r)}>Изменить</button>
+                        <button aria-label={`Удалить правило ${r.software_name}`} className="ghost-btn" style={{ padding: "3px 8px", color: "var(--bad)" }} onClick={() => handleDeleteRule(r.id)}>
                             ✕
                           </button>
                         </td>

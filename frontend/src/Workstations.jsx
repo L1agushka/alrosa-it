@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { download, template } from "./engine";
 
 const tone = { "Готов": "ok", "Частично": "warn", "Не готов": "bad", "Нет оценки": "warn" };
 const order = { "Не готов": 0, "Частично": 1, "Нет оценки": 2, "Готов": 3 };
@@ -25,7 +24,7 @@ function Card({ w, i, onPick }) {
   );
 }
 
-export default function Workstations({ rows, onPick, onUpload, error, canEdit, initialDepartment = '', initialReason = '' }) {
+export default function Workstations({ rows, onPick, onUpload, error, canEdit, uploading, initialDepartment = '', initialReason = '' }) {
   const [q, setQ] = useState("");
   const [st, setSt] = useState("");
   const [dept, setDept] = useState(initialDepartment);
@@ -66,8 +65,8 @@ export default function Workstations({ rows, onPick, onUpload, error, canEdit, i
         </select>
           {canEdit && (
               <div className="ws-files">
-                  <label className="upload-action">Загрузить CSV / XLSX<input aria-label="Выбрать реестр" type="file" accept=".csv,.xlsx" onChange={onUpload} /></label>
-                  <button className="ghost-btn" onClick={() => download("shablon.csv", template)}>Шаблон</button>
+                  <label className="upload-action">{uploading ? "Проверяем реестр…" : "Загрузить CSV / XLSX"}<input aria-label="Выбрать реестр" type="file" accept=".csv,.xlsx" onChange={onUpload} disabled={uploading} /></label>
+                  <a className="ghost-btn" href="/templates/workstations.csv" download>Шаблон реестра CSV</a>
               </div>
           )}
       </div>

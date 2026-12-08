@@ -12,11 +12,13 @@ import "./App.css";
 import "./Design.css";
 import { Count, Panel } from "./ui";
 import Builder from "./Builder";
+import DepartmentReport from "./DepartmentReport";
+import { effectiveCriteria, policyValues } from "./groupCriteria";
 import Workstations from "./Workstations";
 import Welcome from "./Welcome";
 import MLAnalytics from "./MLAnalytics";
 import LoginScreen from "./LoginScreen.jsx";
-import { defaultCriteria, download } from "./engine";
+import { download } from "./engine";
 import { apiFetch } from "./api.js";
 
 const navigation = [
@@ -32,11 +34,20 @@ const navigation = [
  { id: "admin", icon: "admin", title: "Управление" },
 ];
 
+function workspaceState(user) {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(`migration-desk:workspace:${user.id}`));
+        if (navigation.some(item => item.id === saved?.page) && (saved.page !== "admin" || user.role === "admin")) return saved;
+    } catch { /* A new tab starts with the mode picker. */ }
+    return null;
+}
+
 
 /* ─────────────────────────────────────────────
    Критерии: пороги (из ОС) + веса (из CriteriaWeight)
    ───────────────────────────────────────────── */
-function Criteria({ c, set, osProfiles = [], targetOs, setTargetOs, canEdit, onSave }) {
+function Criteria({ c, set, osProfiles = [], fallbackTarget, canEdit }) {
+    const targetOs = c.target_os || fallbackTarget;
     const selectedOs = osProfiles.find(p => p.name === targetOs);
     const osMinimums = {minRam:selectedOs?.min_ram_gb, minCores:selectedOs?.min_cpu_cores, minDisk:selectedOs?.min_disk_gb};
     const thresholdRow = (key, label, min, max, step) => (
@@ -74,27 +85,10 @@ function Criteria({ c, set, osProfiles = [], targetOs, setTargetOs, canEdit, onS
         <div className="sliders">
             {osProfiles.length > 0 && (
                 <label className="slider">
-                    <span>Целевая ОС<strong>{targetOs}</strong></span>
-                    <select
-                        className="search"
-                        style={{
-                            width: "100%", marginTop: 6, padding: "8px 10px", borderRadius: 8,
-                            background: "var(--panel-2)", color: "var(--text)",
-                            border: "1px solid var(--line)",
-                        }}
-                        value={targetOs}
-                        onChange={(e) => {
-                            const p = osProfiles.find((x) => x.name === e.target.value);
-                            if (!p) return;
-                            setTargetOs(p.name);
-                            set({
-                                ...c,
-                                minRam: p.min_ram_gb,
-                                minCores: p.min_cpu_cores,
-                                minDisk: p.min_disk_gb,
-                            });
-                        }}
-                    >
+                    <span>Целевая ОС группы</span>
+                    <select className="search" value={c.target_os || ""} disabled={!canEdit}
+                        onChange={event => set({ ...c, target_os: event.target.value || null })}>
+                        <option value="">По умолчанию · {fallbackTarget}</option>
                         {osProfiles.map((p) => (
                             <option key={p.id} value={p.name}>{p.name}</option>
                         ))}
@@ -103,7 +97,7 @@ function Criteria({ c, set, osProfiles = [], targetOs, setTargetOs, canEdit, onS
             )}
 
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
-                Пороги оборудования (из выбранной ОС)
+                Минимумы оборудования для группы
             </div>
             {thresholdRow("minRam",   "Мин. ОЗУ (ГБ)",       2, 32, 2)}
             {thresholdRow("minCores", "Мин. ядер CPU",       2, 16, 2)}
@@ -119,16 +113,6 @@ function Criteria({ c, set, osProfiles = [], targetOs, setTargetOs, canEdit, onS
             {weightRow("blocker_software", "Вес: блокер ПО")}
             {weightRow("unknown_software", "Вес: ПО без аналога")}
 
-            {onSave && (
-                <button
-                    className="ghost-btn"
-                    style={{ marginTop: 8 }}
-                    onClick={onSave}
-                    disabled={!canEdit}
-                >
-                    Сохранить политику группы
-                </button>
-            )}
         </div>
     );
 }
@@ -162,6 +146,7 @@ const mapServerWorkstations = (workstations) => {
                     ? (ws.department?.name || "—")
                     : (ws.department || "—"),
             os: ws.current_os || "",
+            targetOs: assess.target_os_name || "",
             ram: Number(ws.ram_gb) || 0,
             cores: Number(ws.cpu_cores) || 0,
             disk: Number(ws.disk_gb) || 0,
@@ -191,12 +176,13 @@ function App() {
 
     // Стейт для кастомных правил
     const [policies, setPolicies] = useState([]);
+    const [loadingPolicies, setLoadingPolicies] = useState(true);
     const [group, setGroup] = useState("Общий");
     const [policyMessage, setPolicyMessage] = useState("");
     const [newGroup, setNewGroup] = useState("");
 
-    const [c, setC] = useState(defaultCriteria);
-    const [targetOs, setTargetOs] = useState("Astra Linux Special Edition 1.7");
+    const [policyDrafts, setPolicyDrafts] = useState(() => new Map());
+    const [savingPolicy, setSavingPolicy] = useState(false);
     const [osProfiles, setOsProfiles] = useState([]);
     const [rawCompat, setRawCompat] = useState([]);
 
@@ -214,33 +200,34 @@ function App() {
         if (!token) return;
 
         // 1) Пользователь
-        apiFetch("/api/v1/auth/me")
+        const account = apiFetch("/api/v1/auth/me")
             .then((r) => (r.ok ? r.json() : null))
-            .then((u) => setMe(u))
-            .catch(() => {});
+            .then(user => {
+                const saved = user && workspaceState(user);
+                if (saved) {
+                    setPage(saved.page);
+                    setEntered(true);
+                    if (saved.group) setGroup(saved.group);
+                }
+                setMe(user);
+                return saved;
+            }).catch(() => null);
 
         // 4) ОС + последний аудит
         Promise.all([
             apiFetch("/api/v1/catalog/os").then((r) => (r.ok ? r.json() : [])),
-            apiFetch("/api/v1/audit/latest").then((r) => { if (!r.ok) throw new Error("audit_unavailable"); return r.json(); }),
+            account.then(async saved => {
+                if (Number.isInteger(saved?.auditId)) {
+                    const response = await apiFetch(`/api/v1/audit/history/${saved.auditId}`);
+                    if (response.ok) return response.json();
+                }
+                const response = await apiFetch("/api/v1/audit/latest");
+                if (!response.ok) throw new Error("audit_unavailable");
+                return response.json();
+            }),
         ])
             .then(([profiles, latest]) => {
                 setOsProfiles(profiles || []);
-
-                const desired = latest?.target_os_name || profiles?.[0]?.name;
-                const p =
-                    (profiles || []).find((x) => x.name === desired) ||
-                    (profiles || [])[0];
-
-                if (p) {
-                    setTargetOs(p.name);
-                    setC((prev) => ({
-                        ...prev,
-                        minRam: p.min_ram_gb ?? prev.minRam,
-                        minCores: p.min_cpu_cores ?? prev.minCores,
-                        minDisk: p.min_disk_gb ?? prev.minDisk,
-                    }));
-                }
 
                 if (latest?.workstations?.length) {
                     setFleet(mapServerWorkstations(latest.workstations));
@@ -265,45 +252,55 @@ function App() {
 
     }, [token]);
 
+    useEffect(() => {
+        if (!token || !me || !entered || dataLoading) return;
+        try {
+            sessionStorage.setItem(`migration-desk:workspace:${me.id}`, JSON.stringify({page, group, auditId: currentSessionId}));
+        } catch { /* Session storage can be unavailable in private contexts. */ }
+    }, [token, me, entered, dataLoading, page, group, currentSessionId]);
+
     const loadPolicies = async () => {
         const response = await apiFetch("/api/v1/criteria/groups");
         if (!response.ok) throw new Error("Не удалось загрузить политики групп");
         setPolicies(await response.json());
     };
     useEffect(() => {
-        if (token) loadPolicies().catch(e => setError(e.message));
-    }, [token, fleet]);
+        if (token) loadPolicies().catch(e => setError(e.message)).finally(() => setLoadingPolicies(false));
+    }, [token]);
 
     useEffect(() => {
-        const settings = policies.find(p => p.group_name === group)?.settings || {};
-        const os = osProfiles.find(p => p.name === targetOs);
-        setC({
-            ...defaultCriteria, ...settings,
-            minRam: Math.max(os?.min_ram_gb || 0, settings.minRam ?? os?.min_ram_gb ?? 4),
-            minCores: Math.max(os?.min_cpu_cores || 0, settings.minCores ?? os?.min_cpu_cores ?? 2),
-            minDisk: Math.max(os?.min_disk_gb || 0, settings.minDisk ?? os?.min_disk_gb ?? 30),
-        });
-    }, [group, policies, targetOs, osProfiles]);
+        if (!loadingPolicies && policies.length && !policies.some(policy => policy.group_name === group)) setGroup("Общий");
+    }, [loadingPolicies, policies, group]);
+
+    const fallbackTarget = activeAudit?.target || osProfiles[0]?.name || "Astra Linux Special Edition 1.7";
+    const settings = policies.find(p => p.group_name === group)?.settings;
+    const draft = policyDrafts.get(group) ?? policyValues(settings);
+    const criteria = effectiveCriteria(draft, osProfiles, fallbackTarget);
+    const setCriteria = values => {
+        const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => criteria[key] !== value));
+        setPolicyDrafts(previous => new Map(previous).set(group, {...draft, ...changes}));
+        setPolicyMessage("");
+    };
     useEffect(() => setPolicyMessage(""), [group]);
 
     const canEdit = me?.role === "admin" || me?.role === "analyst";
     const groupSelector = (
         <div className="panel group-selector" style={{marginBottom: 20}}>
             <label>Группа рабочих мест
-                <select className="search" value={group} onChange={e => setGroup(e.target.value)} style={{marginLeft: 16}}>
+                <select className="search" value={group} disabled={loadingPolicies} onChange={e => setGroup(e.target.value)} style={{marginLeft: 16}}>
                     {policies.map(p => <option key={p.group_name}>{p.group_name}</option>)}
                 </select>
             </label>
             {canEdit && <div style={{display:"flex", gap:12, marginTop:12}}>
-                <input className="search" aria-label="Новая группа" placeholder="Название новой группы" value={newGroup} onChange={e => setNewGroup(e.target.value)} maxLength={255} />
+                <input className="search" aria-label="Новая группа" placeholder="Название новой группы" value={newGroup} onChange={e => setNewGroup(e.target.value)} maxLength={120} />
                 <button className="ghost-btn" onClick={async () => {
                     const name = newGroup.trim();
                     if (!name) return;
                     if (policies.some(p => p.group_name === name)) { setGroup(name); setNewGroup(""); return; }
                     try {
-                        const res = await apiFetch("/api/v1/criteria/groups/" + encodeURIComponent(name), {
-                            method:"PUT", headers:{"Content-Type":"application/json"},
-                            body:JSON.stringify({...defaultCriteria, minRam:null, minCores:null, minDisk:null})
+                        const res = await apiFetch("/api/v1/criteria/groups", {
+                            method:"POST", headers:{"Content-Type":"application/json"},
+                            body:JSON.stringify({name})
                         });
                         if (!res.ok) throw new Error("Не удалось создать группу");
                         await loadPolicies(); setGroup(name); setNewGroup("");
@@ -390,7 +387,7 @@ function App() {
             setError("");
             const formData = new FormData();
             formData.append("file", f);
-            formData.append("target_os", targetOs);
+            formData.append("target_os", fallbackTarget);
 
             const res = await apiFetch("/api/v1/audit/upload", {
                 method: "POST",
@@ -399,7 +396,7 @@ function App() {
 
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                throw new Error(err.detail || "Ошибка при аудите на сервере");
+                throw new Error(typeof err.detail === "string" ? err.detail : err.error?.message || "Ошибка при аудите на сервере");
             }
 
             const data = await res.json();
@@ -408,6 +405,7 @@ function App() {
             setScanKey((k) => k + 1);
 
             await refreshAuditHistory();
+            await loadPolicies();
         } catch (err) {
             setError(err.message);
         }
@@ -417,15 +415,23 @@ function App() {
 
     /* ─────────── сохранение весов на сервер ─────────── */
     const saveCriteria = async () => {
+        setSavingPolicy(true);
+        setError("");
         try {
-            setError("");
-            const res = await apiFetch("/api/v1/criteria/groups/" + encodeURIComponent(group), {
-                method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(c)
+            const res = await apiFetch("/api/v1/criteria/groups?group=" + encodeURIComponent(group), {
+                method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(policyValues(draft))
             });
-            if (!res.ok) throw new Error("Политика не сохранена: проверьте права и значения");
-            await loadPolicies();
-            setPolicyMessage("Политика группы сохранена. Чтобы применить её к реестру, повторите проверку в обзоре.");
+            const saved = await res.json();
+            if (!res.ok) throw new Error(typeof saved.detail === "string" ? saved.detail : "Проверьте значения критериев группы");
+            setPolicies(previous => previous.map(policy => policy.group_name === group ? saved : policy));
+            setPolicyDrafts(previous => {
+                const next = new Map(previous);
+                if (next.get(group) === draft) next.delete(group);
+                return next;
+            });
+            setPolicyMessage(`Политика «${group}» сохранена. Повторите проверку в обзоре, чтобы применить изменения.`);
         } catch(e) { setError(e.message); }
+        finally { setSavingPolicy(false); }
     };
 
     /* ─────────── экспорт / scan ─────────── */
@@ -436,7 +442,7 @@ function App() {
             rows
                 .map((r) =>
                     [
-                        activeAudit?.id, activeAudit?.version, activeAudit?.target, r.id, r.user, r.department, r.status, r.wave,
+                        activeAudit?.id, activeAudit?.version, r.targetOs || activeAudit?.target, r.id, r.user, r.department, r.status, r.wave,
                         r.blockers.map((b) => b.text).join(" | "),
                     ].map(value => {
                         let text = String(value ?? "");
@@ -513,8 +519,10 @@ function App() {
                         style={{ padding: "4px 8px", fontSize: 11 }}
                         onClick={() => {
                             localStorage.removeItem("alrosa_token");
+                            if (me) sessionStorage.removeItem(`migration-desk:workspace:${me.id}`);
                             setToken(null);
                             setMe(null); setFleet([]); setCurrentSessionId(null); setActiveAudit(null); setAuditSessions([]); setEntered(false);
+                            setGroup("Общий"); setPolicyDrafts(new Map()); setDataLoading(true); setLoadingPolicies(true);
                             clearClarificationDrafts();
                             clearPlanDrafts();
                         }}
@@ -529,7 +537,7 @@ function App() {
                     <h1 key={page}>
                         {navigation.find((i) => i.id === page)?.title || "Панель"}
                     </h1>
-                    <div className="topbar-actions">{page === "assistant" ? <button className="ghost-btn" onClick={() => setPage("dashboard")}>Самостоятельный анализ<Icon name="arrow"/></button> : <><button className="ghost-btn" onClick={() => setPage("assistant")}>Спросить ассистента<Icon name="chat"/></button>{canEdit && <label className="upload-action">{uploading ? "Загружаем…" : "Загрузить реестр"}<input type="file" aria-label="Загрузить реестр CSV или XLSX" accept=".csv,.xlsx" onChange={upload} disabled={uploading}/></label>}</>}</div>
+                    <div className="topbar-actions">{page === "assistant" ? <button className="ghost-btn" onClick={() => setPage("dashboard")}>Самостоятельный анализ<Icon name="arrow"/></button> : <button className="ghost-btn" onClick={() => setPage("assistant")}>Спросить ассистента<Icon name="chat"/></button>}</div>
                 </header>
 
                 <div className="page" key={page}>
@@ -545,6 +553,7 @@ function App() {
                             rows={rows}
                             onPick={setSelected}
                             onUpload={upload}
+                            uploading={uploading}
                             error={error}
                             canEdit={canEdit}
                         />
@@ -555,22 +564,25 @@ function App() {
                             <Panel
                                 title={"Критерии: " + group}
                                 hint="Предпросмотр текущей политики. История аудитов сохраняет результат на момент загрузки."
+                                className="group-criteria-panel"
+                                action={canEdit && settings && <button type="button" className="primary-btn" onClick={saveCriteria}
+                                    disabled={savingPolicy || dataLoading || !policyDrafts.has(group)}>
+                                    {savingPolicy ? "Сохраняем…" : "Сохранить политику группы"}
+                                </button>}
                             >
-                                <Criteria
-                                    c={c}
-                                    set={setC}
+                                {loadingPolicies || dataLoading ? <p role="status">Загружаем политику группы…</p> : <Criteria
+                                    c={criteria}
+                                    set={setCriteria}
                                     osProfiles={osProfiles}
-                                    targetOs={targetOs}
-                                    setTargetOs={setTargetOs}
-                                    canEdit={canEdit}
-                                    onSave={canEdit ? saveCriteria : null}
-                                />
+                                    fallbackTarget={fallbackTarget}
+                                    canEdit={canEdit && Boolean(settings)}
+                                />}
                             </Panel>
                             <Panel
                                 title="Справочник совместимости ПО"
                                 hint="Каталог решений и аналогов из базы данных"
                             >
-                                <SoftwareCatalog compatibility={rawCompat} rules={policies.find(p => p.group_name === group)?.rules || []} targetOs={targetOs} group={group} />
+                                <SoftwareCatalog compatibility={rawCompat} rules={policies.find(p => p.group_name === group)?.rules || []} targetOs={criteria.target_os || fallbackTarget} group={group} />
                             </Panel>
                         </section></div>
                     )}
@@ -615,7 +627,8 @@ function App() {
                         <>
                             <Panel
                                 title="Итоги и рекомендации"
-                                hint={activeAudit ? `Сохранённая проверка №${activeAudit.id} · ${activeAudit.target}` : "Загрузите реестр, чтобы сформировать отчёт"}
+                                className="report-summary"
+                                hint={activeAudit ? `Сохранённая проверка №${activeAudit.id} · ОС по умолчанию: ${activeAudit.target}` : "Загрузите реестр, чтобы сформировать отчёт"}
                                 action={
                                     <div className="tools">
                                         <button className="ghost-btn" disabled={!activeAudit} onClick={exportReport}>
@@ -644,6 +657,7 @@ function App() {
                                     ))}
                                 </div>
                             </Panel>
+                            <DepartmentReport rows={rows} audit={activeAudit} />
                             <Panel title="Что сделать">
                                 <ol className="recs">
                                     <li>
@@ -664,7 +678,7 @@ function App() {
                         </>
                     )}
 
-                    {page === "builder" && <Builder criteria={c} />}
+                    {page === "builder" && <Builder policies={policies} initialGroup={group} osProfiles={osProfiles} fallbackTarget={fallbackTarget} />}
                     {page === "ml" && <MLAnalytics fleet={fleet} sessionId={currentSessionId} onPick={setSelected} />}
 
                     {page === "nlp-rules" && (

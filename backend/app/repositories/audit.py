@@ -41,7 +41,8 @@ BATCH_SIZE = 500
 @dataclass(frozen=True)
 class AuditContext:
     target: TargetOS
-    catalog: dict[str, CatalogRule]
+    group_targets: dict[str, TargetOS]
+    catalogs: dict[int, dict[str, CatalogRule]]
     software_ids: dict[str, int]
     policies: dict[str, GroupPolicy]
 
@@ -51,21 +52,15 @@ class AuditRepository:
         self.db = db
 
     def load_context(self, target_name: str, groups: set[str]) -> AuditContext:
-        target = self.db.scalar(
-            select(OperatingSystem).where(OperatingSystem.name == target_name)
-        )
+        targets = {
+            os.name: TargetOS(os.id, os.name, os.min_ram_gb, os.min_cpu_cores, os.min_disk_gb)
+            for os in self.db.scalars(select(OperatingSystem))
+        }
+        target = targets.get(target_name)
         if target is None:
             raise AuditError(
                 "target_os_not_found", f"Целевая ОС '{target_name}' не найдена."
             )
-        catalog = {
-            name.lower(): CatalogRule(rule.is_blocker, rule.analog_name, rule.comment, rule.status.value)
-            for rule, name in self.db.execute(
-                select(CompatibilityRule, Software.name)
-                .join(Software, CompatibilityRule.software_id == Software.id)
-                .where(CompatibilityRule.target_os_id == target.id)
-            )
-        }
         software_ids = {
             name.lower(): id_
             for id_, name in self.db.execute(select(Software.id, Software.name))
@@ -89,6 +84,7 @@ class AuditRepository:
                 .on_conflict_do_nothing(index_elements=[PolicyRow.group_name])
             )
         policies: dict[str, GroupPolicy] = {}
+        group_targets: dict[str, TargetOS] = {}
         for start in range(0, len(names), BATCH_SIZE):
             rows = self.db.scalars(
                 select(PolicyRow)
@@ -97,6 +93,10 @@ class AuditRepository:
             )
             for row in rows:
                 settings = PolicySettings.model_validate(row.settings)
+                group_target = targets.get(settings.target_os) if settings.target_os else target
+                if group_target is None:
+                    raise AuditError("target_os_not_found", f"Целевая ОС группы «{row.group_name}» отсутствует в справочнике.", 422)
+                group_targets[row.group_name] = group_target
                 rules = [
                     CustomRuleCreate.model_validate(
                         {k: v for k, v in rule.items() if k != "id"}
@@ -114,18 +114,16 @@ class AuditRepository:
                         for r in rules
                     ),
                 )
-        return AuditContext(
-            TargetOS(
-                target.id,
-                target.name,
-                target.min_ram_gb,
-                target.min_cpu_cores,
-                target.min_disk_gb,
-            ),
-            catalog,
-            software_ids,
-            policies,
-        )
+        catalogs = {os.id: {} for os in {target, *group_targets.values()}}
+        for rule, name in self.db.execute(
+            select(CompatibilityRule, Software.name)
+            .join(Software, CompatibilityRule.software_id == Software.id)
+            .where(CompatibilityRule.target_os_id.in_(catalogs))
+        ):
+            catalogs[rule.target_os_id][name.lower()] = CatalogRule(
+                rule.is_blocker, rule.analog_name, rule.comment, rule.status.value,
+            )
+        return AuditContext(target, group_targets, catalogs, software_ids, policies)
 
     def save(
         self,
@@ -136,7 +134,14 @@ class AuditRepository:
         summary: AuditSessionSummary,
         source_audit_id: int | None = None,
     ) -> AuditSession:
-        installed = {name.lower() for result in results for name in result.item.installed_software}
+        installed_by_os: dict[int, set[str]] = {}
+        for result in results:
+            target_id = context.group_targets[result.item.department].id
+            installed_by_os.setdefault(target_id, set()).update(name.lower() for name in result.item.installed_software)
+        used_catalogs = {
+            str(target_id): {name: asdict(rule) for name, rule in catalog.items() if name in installed_by_os.get(target_id, ())}
+            for target_id, catalog in context.catalogs.items()
+        }
         audit = AuditSession(
             filename=filename,
             target_os_id=context.target.id,
@@ -147,7 +152,9 @@ class AuditRepository:
             rule_basis={
                 "target": asdict(context.target),
                 "policies": {name: asdict(policy) for name, policy in context.policies.items()},
-                "catalog": {name: asdict(rule) for name, rule in context.catalog.items() if name in installed},
+                "catalog": used_catalogs[str(context.target.id)],
+                "group_targets": {name: asdict(target) for name, target in context.group_targets.items()},
+                "catalogs_by_os": used_catalogs,
             },
         )
         self.db.add(audit)
@@ -181,7 +188,7 @@ class AuditRepository:
             assessments = [
                 {
                     "workstation_id": ids[r.item.workstation_id],
-                    "target_os_id": context.target.id,
+                    "target_os_id": context.group_targets[r.item.department].id,
                     "status": AssessmentStatus(r.status),
                     "wave": r.wave,
                     "score": r.score,
@@ -244,6 +251,7 @@ class AuditRepository:
             selectinload(AuditSession.workstations)
             .selectinload(Workstation.assessment)
             .selectinload(Assessment.blockers),
+            selectinload(AuditSession.workstations).selectinload(Workstation.assessment).joinedload(Assessment.target_os),
             raiseload("*"),
         )
         if owner_id is not None:

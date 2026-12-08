@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 class PolicySettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    target_os: str | None = Field(None, min_length=1, max_length=255)
     minRam: int | None = Field(None, ge=0, le=4096)
     minCores: int | None = Field(None, ge=0, le=1024)
     minDisk: int | None = Field(None, ge=0, le=1048576)

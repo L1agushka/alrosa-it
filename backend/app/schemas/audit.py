@@ -20,6 +20,7 @@ class AssessmentBlockerRead(ORMModel):
 # ─────────────── Assessment ───────────────
 class AssessmentRead(ORMModel):
     id: int
+    target_os_name: str | None = None
     status: AssessmentStatus
     wave: int
     score: float | None = None

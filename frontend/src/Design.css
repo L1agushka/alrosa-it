@@ -197,6 +197,29 @@ textarea { resize:vertical; }
 .admin-notice { color:var(--ice); }
 .admin-create { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; max-width:700px; }
 .admin-create button { justify-self:start; }
+.rules-file-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:12px 0; }
+.rules-file-choices { padding:12px; border:1px solid var(--line); border-radius:6px; }
+.manual-rule-form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; margin:16px 0; }
+.manual-rule-form .rules-file-actions { grid-column:1 / -1; margin:0; }
+.department-report summary { cursor:pointer; padding:12px 0; }
+.department-report details { border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.department-report summary span { margin-left:10px; color:var(--muted); }
+.department-statuses { display:flex; flex-wrap:wrap; gap:8px 16px; }
+.report-blocked,.report-summary .stat-card.bad strong { color:hsl(6 65% 75%); }
+.department-actions { padding-left:24px; }
+.department-actions li { margin:12px 0; }
+.department-actions p { margin:4px 0; }
+.department-actions small { color:var(--muted); }
+.group-criteria-panel .panel-header { flex-wrap:wrap; }
+.builder-group select { width:100%; }
+.builder-software { border-top:1px solid var(--line); padding-top:12px; overflow-wrap:anywhere; }
+.builder-software summary { cursor:pointer; }
+@media(max-width:600px) {
+ .manual-rule-form { grid-template-columns:1fr; }
+ .report-summary .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+ .report-summary .stat-card { padding:12px; }
+ .department-report .panel-header { flex-wrap:wrap; }
+}
 @media(max-width:1010px) {
  .invite-actions,.admin-user { grid-template-columns:minmax(0, 1fr); }
  .admin-user select { justify-self:start; }

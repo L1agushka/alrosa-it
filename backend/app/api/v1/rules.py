@@ -1,9 +1,9 @@
 """Department-scoped software policies persisted in PostgreSQL."""
-import json
 import uuid
+from pathlib import PurePath
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
-from pydantic import BaseModel, ValidationError
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from ...core.database import get_db
 from ...dependencies.auth import require_viewer, require_analyst
@@ -11,6 +11,7 @@ from ...models import User
 from ...schemas.group_policy import CustomRuleCreate
 from ...services.group_policy import get_policy
 from ...services.nlp_matcher import nlp_matcher
+from ...services.rule_files import read_rule_file, write_rule_csv
 
 router = APIRouter()
 Group = Annotated[str, Query(min_length=1, max_length=255)]
@@ -34,6 +35,14 @@ def get_custom_rules(_: Viewer, db: DB, group: Group):
     return policy.rules
 
 
+@router.get("/custom-rules/export.csv")
+def export_custom_rules_csv(_: Viewer, db: DB, group: Group):
+    policy = scoped_policy(db, group)
+    csv = write_rule_csv(policy.rules)
+    db.commit()
+    return Response(csv, media_type="text/csv", headers={"Content-Disposition": "attachment; filename=software-rules.csv"})
+
+
 @router.post("/custom-rules")
 def add_custom_rule(rule: CustomRuleCreate, _: Analyst, db: DB, group: Group):
     policy = scoped_policy(db, group, lock=True)
@@ -47,22 +56,16 @@ def add_custom_rule(rule: CustomRuleCreate, _: Analyst, db: DB, group: Group):
 
 @router.post("/custom-rules/upload")
 async def upload_custom_rules(_: Analyst, db: DB, group: Group, file: UploadFile = File(...)):
-    if not (file.filename or "").lower().endswith(".json"):
-        raise HTTPException(400, "Ожидается файл .json")
+    suffix = PurePath(file.filename or "").suffix.lower()
+    if suffix not in {".json", ".csv"}:
+        raise HTTPException(400, "Выберите файл JSON или CSV")
     raw = await file.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
         raise HTTPException(413, "Лимит файла правил: 1 МиБ")
     try:
-        data = json.loads(raw)
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise HTTPException(400, "Некорректный JSON") from exc
-    if not isinstance(data, list):
-        raise HTTPException(400, "Ожидается JSON-массив правил")
-    try:
-        validated = [CustomRuleCreate.model_validate({k: v for k, v in item.items() if k != "id"})
-                     if isinstance(item, dict) else CustomRuleCreate.model_validate(item) for item in data]
-    except ValidationError as exc:
-        raise HTTPException(422, "Неверные поля, статус или вес в файле правил") from exc
+        validated = read_rule_file(raw, suffix)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     policy = scoped_policy(db, group, lock=True)
     patterns = {r["pattern"] for r in policy.rules}
     added = []
@@ -72,8 +75,21 @@ async def upload_custom_rules(_: Analyst, db: DB, group: Group, file: UploadFile
             patterns.add(rule.pattern)
     policy.rules = [*policy.rules, *added]
     db.commit()
-    return {"status": "ok", "added": len(added), "skipped": len(data) - len(added),
+    return {"status": "ok", "added": len(added), "skipped": len(validated) - len(added),
             "errors": [], "rules": added}
+
+
+@router.put("/custom-rules/{rule_id}")
+def update_custom_rule(rule_id: str, body: CustomRuleCreate, _: Analyst, db: DB, group: Group):
+    policy = scoped_policy(db, group, lock=True)
+    if not any(rule["id"] == rule_id for rule in policy.rules):
+        raise HTTPException(404, "Правило не найдено в выбранной группе")
+    if any(rule["id"] != rule_id and rule["pattern"] == body.pattern for rule in policy.rules):
+        raise HTTPException(409, "В этой группе уже есть правило с таким паттерном")
+    updated = {"id": rule_id, **body.model_dump()}
+    policy.rules = [updated if rule["id"] == rule_id else rule for rule in policy.rules]
+    db.commit()
+    return updated
 
 
 @router.delete("/custom-rules/{rule_id}")

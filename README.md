@@ -64,6 +64,8 @@ docker compose up -d --build --wait
 
 Подробности и контракты API: [docs/POLICIES.md](docs/POLICIES.md).
 
+[Шаблоны CSV и JSON и описание колонок](docs/FILE_TEMPLATES.md).
+
 ## Волны миграции
 
 | Волна | Условие |

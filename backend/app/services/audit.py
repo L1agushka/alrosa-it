@@ -104,9 +104,9 @@ class AuditService:
         results = tuple(
             evaluate(
                 item,
-                context.target,
+                context.group_targets[item.department],
                 context.policies[item.department],
-                context.catalog,
+                context.catalogs[context.group_targets[item.department].id],
             )
             for item in items
         )

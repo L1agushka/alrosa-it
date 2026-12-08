@@ -11,7 +11,7 @@ from ...models import User, CriteriaWeight
 from ...schemas import CriteriaWeightRead, CriteriaWeightUpdate
 
 
-from ...models import Workstation, Department
+from ...models import Workstation, Department, OperatingSystem
 from ...models.group_policy import GroupPolicy
 from ...schemas.group_policy import PolicySettings
 from ...services.group_policy import get_policy, policy_dict
@@ -48,6 +48,7 @@ def list_group_policies(
     return [policy_dict(policy) for policy in policies]
 
 
+@router.put("/groups")
 @router.put("/groups/{group:path}")
 def update_group_policy(
     group: str,
@@ -55,6 +56,8 @@ def update_group_policy(
     _: Annotated[User, Depends(require_analyst)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    if body.target_os is not None and not db.query(OperatingSystem.id).filter_by(name=body.target_os).first():
+        raise HTTPException(422, "Выбранная ОС отсутствует в справочнике")
     try:
         policy = get_policy(db, group, lock=True)
     except ValueError as exc:

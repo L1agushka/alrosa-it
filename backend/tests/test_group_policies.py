@@ -41,6 +41,60 @@ def upload(client, groups, software="special-app", ram=8):
     return response.json()
 
 
+def test_group_os_and_hardware_persist_and_apply_to_same_inventory(client, groups):
+    default_target = "Astra Linux Special Edition 1.7"
+    targets = client.get("/api/v1/catalog/os").json()
+    other_target = next(item["name"] for item in targets if item["name"] != default_target)
+    params = {"group": groups[0]}
+    saved = client.put("/api/v1/criteria/groups", params=params, json={"target_os": other_target, "minRam": 32})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["settings"]["target_os"] == other_target
+    assert saved.json()["settings"]["minRam"] == 32
+    for group in groups:
+        assert add_rule(client, group, "native_ready").status_code == 200
+
+    payload = upload(client, groups)
+    rows = client.get(f"/api/v1/audit/history/{payload['id']}").json()["workstations"]
+    assessments = {row["department"]: row["assessment"] for row in rows}
+    assert assessments[groups[0]]["target_os_name"] == other_target
+    assert "ОЗУ: 8 (требуется 32)" in assessments[groups[0]]["hardware_issues"]
+    assert assessments[groups[1]]["target_os_name"] == default_target
+    assert not assessments[groups[1]]["hardware_issues"]
+
+    invalid = client.put("/api/v1/criteria/groups", params=params, json={"target_os": "Unknown operating system"})
+    assert invalid.status_code == 422
+    assert client.put("/api/v1/criteria/groups", params=params, json={"target_os": None, "minRam": 16}).status_code == 200
+    again = client.post(f"/api/v1/audit/history/{payload['id']}/recheck", json={}).json()
+    new_rows = client.get(f"/api/v1/audit/history/{again['id']}").json()["workstations"]
+    assert all(row["assessment"]["target_os_name"] == default_target for row in new_rows)
+    assert client.get(f"/api/v1/audit/history/{payload['id']}").json()["workstations"] == rows
+
+
+def test_rule_csv_exports_and_imports_same_rules_without_formula_execution(client, groups):
+    params = {"group": groups[0]}
+    response = client.post("/api/v1/policy/custom-rules", params=params,
+                           json={"pattern": "example", "software_name": "Example Tool", "note": "=комментарий"})
+    rule = response.json()["rule"]
+    changed = client.put(f"/api/v1/policy/custom-rules/{rule['id']}", params=params,
+                         json={"pattern": "example", "software_name": "Example CAD", "note": "=комментарий"})
+    assert changed.status_code == 200
+    assert changed.json()["id"] == rule["id"]
+    exported = client.get("/api/v1/policy/custom-rules/export.csv", params=params)
+    assert "'=комментарий" in exported.content.decode("utf-8-sig")
+
+    target = {"group": groups[1]}
+    invalid = client.post("/api/v1/policy/custom-rules/upload", params=target,
+                          files={"file": ("rules.csv", "pattern;software_name;weight\nnew;New;50\nother;Other;101", "text/csv")})
+    assert invalid.status_code == 422
+    assert not any(rule["pattern"] == "new" for rule in client.get("/api/v1/policy/custom-rules", params=target).json())
+    uploaded = client.post("/api/v1/policy/custom-rules/upload", params=target,
+                           files={"file": ("rules.csv", exported.content, "text/csv")})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = next(rule for rule in uploaded.json()["rules"] if rule["pattern"] == "example")
+    assert imported["software_name"] == "Example CAD"
+    assert imported["note"] == "=комментарий"
+
+
 def test_same_software_different_groups_and_history(client, groups):
     for group in groups:
         set_policy(client, group)

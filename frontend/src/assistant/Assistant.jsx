@@ -271,6 +271,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
             </form>
           </details>}
           {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; void handleUpload(file);}} disabled={busy || uploading || attaching}/></label>}
+          {canEdit && <a href="/templates/workstations.csv" download>Шаблон реестра CSV</a>}
         </div>
         {context?.summary && <p className="context-note">По сохранённой проверке: {context.summary.total} мест. Полноту данных и совместимость нужно подтвердить.</p>}
         <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft); }}>

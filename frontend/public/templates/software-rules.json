@@ -1,0 +1,32 @@
+[
+  {
+    "pattern": "democad",
+    "software_name": "DemoCAD",
+    "category": "Инженерное ПО",
+    "status": "blocker",
+    "alternative": "nanoCAD",
+    "note": "Проверить совместимость чертежей перед заменой",
+    "weight": 100,
+    "severity": "blocker"
+  },
+  {
+    "pattern": "demopay",
+    "software_name": "DemoPay",
+    "category": "Бухгалтерия",
+    "status": "manual_check",
+    "alternative": "Веб-версия",
+    "note": "Проверить обмен с банком и электронную подпись",
+    "weight": 40,
+    "severity": "warning"
+  },
+  {
+    "pattern": "libreoffice",
+    "software_name": "LibreOffice",
+    "category": "Офисное ПО",
+    "status": "native_ready",
+    "alternative": "LibreOffice",
+    "note": "Проверить рабочие шаблоны и макросы",
+    "weight": 0,
+    "severity": "info"
+  }
+]
