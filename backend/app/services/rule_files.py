@@ -9,6 +9,7 @@ from ..schemas.group_policy import CustomRuleCreate
 
 FIELDS = tuple(CustomRuleCreate.model_fields)
 REQUIRED_FIELDS = {"pattern", "software_name"}
+EMPTY_TEXT_FIELDS = {"category", "alternative", "note"}
 
 
 def _escape(value: object) -> object:
@@ -39,7 +40,7 @@ def _decode_csv(text: str) -> list[tuple[int, dict]]:
         if None in row or any(value is None for value in row.values()):
             raise ValueError(f"Строка {line}: число полей не совпадает с заголовком")
         rows.append((line, {key: value[1:] if value.startswith("'") and _escape(value[1:]) == value else value
-                            for key, value in row.items() if value != ""}))
+                            for key, value in row.items() if value != "" or key in EMPTY_TEXT_FIELDS}))
     return rows
 
 

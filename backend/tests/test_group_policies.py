@@ -126,6 +126,55 @@ def test_rule_csv_exports_and_imports_same_rules_without_formula_execution(clien
     assert imported["note"] == "=комментарий"
 
 
+def test_settings_revision_prevents_overwriting_another_save(client, groups):
+    saved = set_policy(client, groups[0], minRam=8)
+    settings_url = "/api/v1/criteria/groups"
+    params = {"group": groups[0]}
+    headers = {"If-Match": f'"{saved["settings_revision"]}"'}
+    first = client.put(settings_url, params=params, headers=headers, json={**saved["settings"], "minRam": 16})
+    assert first.status_code == 200
+    stale = client.put(settings_url, params=params, headers=headers, json={**saved["settings"], "minDisk": 80})
+    assert stale.status_code == 412
+    current = next(item for item in client.get(settings_url).json() if item["group_name"] == groups[0])
+    assert current["settings"]["minRam"] == 16
+    assert current["settings"]["minDisk"] is None
+    assert current["settings_revision"] == first.json()["settings_revision"]
+
+
+def test_stale_rule_cannot_be_replaced_or_deleted(client, groups):
+    params = {"group": groups[0]}
+    create = {"pattern": "sample-cad", "software_name": "Sample CAD", "note": ""}
+    added = client.post("/api/v1/policy/custom-rules", params=params, json=create).json()["rule"]
+    rules = client.get("/api/v1/policy/custom-rules", params=params).json()
+    stored = next(rule for rule in rules if rule["id"] == added["id"])
+    headers = {"If-Match": f'"{stored["revision"]}"'}
+    url = f"/api/v1/policy/custom-rules/{stored['id']}"
+    assert client.put(url, params=params, headers=headers, json={**create, "note": "Reviewed"}).status_code == 200
+    assert client.put(url, params=params, headers=headers, json={**create, "weight": 65}).status_code == 412
+    assert client.delete(url, params=params, headers=headers).status_code == 412
+    exported = client.get("/api/v1/policy/custom-rules/export", params=params).json()
+    current = next(rule for rule in exported if rule["id"] == added["id"])
+    assert current["note"] == "Reviewed"
+    assert "revision" not in current
+
+
+def test_rule_csv_reports_conflicts_and_preserves_empty_notes(client, groups):
+    params = {"group": groups[0]}
+    url = "/api/v1/policy/custom-rules"
+    csv = "pattern;software_name;note\nsample-cad;Sample CAD;\nsample-pdf;Sample PDF;\n"
+    files = {"file": ("rules.csv", csv, "text/csv")}
+    first = client.post(url + "/upload", params=params, files=files)
+    assert first.status_code == 200 and first.json()["added"] == 2
+    changed = csv.replace("Sample PDF;", "Sample PDF;Новая практика")
+    second = client.post(url + "/upload", params=params, files={"file": ("rules.csv", changed, "text/csv")})
+    assert second.status_code == 200, second.text
+    assert second.json()["unchanged"] == 1
+    assert second.json()["conflict_count"] == 1
+    assert second.json()["conflict_patterns"] == ["sample-pdf"]
+    rules = client.get(url, params=params).json()
+    assert all(rule["note"] == "" for rule in rules if rule["pattern"].startswith("sample-"))
+
+
 def test_same_software_different_groups_and_history(client, groups):
     for group in groups:
         set_policy(client, group)

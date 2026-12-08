@@ -1,10 +1,13 @@
 from copy import deepcopy
+from hashlib import sha256
+from json import dumps
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert
 from ..core.config import settings
 from ..models.group_policy import GroupPolicy
 from ..schemas.group_policy import PolicySettings
 from ..domain.policy_defaults import DEFAULT_RULES
+from ..domain.errors import AuditError
 
 
 def normalize_group(name: str) -> str:
@@ -29,5 +32,15 @@ def get_policy(db: Session, group: str, *, lock: bool = False) -> GroupPolicy:
     return query.one()
 
 
-def policy_dict(policy):
-    return {"group_name": policy.group_name, "settings": policy.settings, "rules": policy.rules}
+def revision(value: dict) -> str:
+    return sha256(dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def verify_revision(value: dict, expected: str | None) -> None:
+    if expected is not None and expected != f'"{revision(value)}"':
+        raise AuditError("policy_changed", "Настройки уже изменились в другой вкладке или у коллеги.", 412)
+
+
+def policy_dict(policy: GroupPolicy) -> dict:
+    return {"group_name": policy.group_name, "settings": policy.settings, "rules": policy.rules,
+            "settings_revision": revision(policy.settings)}

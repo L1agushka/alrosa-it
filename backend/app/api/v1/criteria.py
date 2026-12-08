@@ -2,7 +2,7 @@
 Управление весами критериев.
 """
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 
 from ...core.database import get_db
@@ -14,7 +14,7 @@ from ...schemas import CriteriaWeightRead, CriteriaWeightUpdate
 from ...models import Workstation, Department, OperatingSystem
 from ...models.group_policy import GroupPolicy
 from ...schemas.group_policy import PolicySettings
-from ...services.group_policy import get_policy, policy_dict
+from ...services.group_policy import get_policy, policy_dict, verify_revision
 from pydantic import BaseModel, Field
 
 router = APIRouter()
@@ -55,6 +55,7 @@ def update_group_policy(
     body: PolicySettings,
     _: Annotated[User, Depends(require_analyst)],
     db: Annotated[Session, Depends(get_db)],
+    expected: Annotated[str | None, Header(alias="If-Match")] = None,
 ):
     if body.target_os is not None and not db.query(OperatingSystem.id).filter_by(name=body.target_os).first():
         raise HTTPException(422, "Выбранная ОС отсутствует в справочнике")
@@ -62,6 +63,7 @@ def update_group_policy(
         policy = get_policy(db, group, lock=True)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    verify_revision(policy.settings, expected)
     policy.settings = body.model_dump()
     db.commit()
     return policy_dict(policy)

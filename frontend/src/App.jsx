@@ -13,7 +13,8 @@ import "./Design.css";
 import { Count, Panel } from "./ui";
 import Builder from "./Builder";
 import DepartmentReport from "./DepartmentReport";
-import { effectiveCriteria, policyValues } from "./groupCriteria";
+import { effectiveCriteria, policyValues, rebasePolicyDraft } from "./groupCriteria";
+import { revisionHeader } from "./policyEdits";
 import Workstations from "./Workstations";
 import Welcome from "./Welcome";
 import MLAnalytics from "./MLAnalytics";
@@ -185,6 +186,20 @@ function App() {
     }} />;
 }
 
+const fieldLabels = {
+    target_os: "Целевая ОС", minRam: "Минимум ОЗУ", minCores: "Минимум ядер", minDisk: "Минимум диска",
+    maxGap: "Доля неизвестного ПО", ram: "Вес ОЗУ", cpu: "Вес процессора", disk: "Вес диска",
+    blocker_software: "Вес блокера ПО", unknown_software: "Вес неизвестного ПО",
+};
+
+function restorePolicyDrafts(user) {
+    try {
+        const value = JSON.parse(sessionStorage.getItem(`migration-desk:policy-drafts:${user.id}`));
+        if (Array.isArray(value)) return new Map(value);
+    } catch { /* A fresh session can start with no drafts. */ }
+    return new Map();
+}
+
 function Workspace({ token, onLogout }) {
     const [me, setMe] = useState(null);
 
@@ -300,6 +315,7 @@ function Workspace({ token, onLogout }) {
                     setEntered(true);
                     if (saved.group) setGroup(saved.group);
                 }
+                if (!restoredMode.current) setPolicyDrafts(restorePolicyDrafts(user));
                 restoredMode.current = true;
 
                 let selected;
@@ -331,16 +347,31 @@ function Workspace({ token, onLogout }) {
     }, [me, entered, dataLoading, startupError, page, group, currentSessionId]);
 
     useEffect(() => {
+        if (!me) return;
+        try {
+            sessionStorage.setItem(`migration-desk:policy-drafts:${me.id}`, JSON.stringify([...policyDrafts]));
+        } catch { /* Editing remains available if browser storage is disabled. */ }
+    }, [me, policyDrafts]);
+
+    useEffect(() => {
         if (!loadingPolicies && policies.length && !policies.some(policy => policy.group_name === group)) setGroup("Общий");
     }, [loadingPolicies, policies, group]);
 
     const fallbackTarget = activeAudit?.target || osProfiles[0]?.name || "Astra Linux Special Edition 1.7";
-    const settings = policies.find(p => p.group_name === group)?.settings;
-    const draft = policyDrafts.get(group) ?? policyValues(settings);
-    const criteria = effectiveCriteria(draft, osProfiles, fallbackTarget);
+    const savedPolicy = policies.find(p => p.group_name === group);
+    const settings = savedPolicy?.settings;
+    const draft = policyDrafts.get(group);
+    const criteria = effectiveCriteria(draft?.values ?? settings, osProfiles, fallbackTarget);
+    const revisedDraft = draft && savedPolicy && draft.revision !== savedPolicy.settings_revision
+        ? rebasePolicyDraft(draft, savedPolicy) : null;
     const setCriteria = values => {
         const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => criteria[key] !== value));
-        setPolicyDrafts(previous => new Map(previous).set(group, {...draft, ...changes}));
+        if (!Object.keys(changes).length) return;
+        setPolicyDrafts(previous => {
+            const base = policyValues(settings);
+            const current = previous.get(group) ?? {base, values: base, revision: savedPolicy.settings_revision};
+            return new Map(previous).set(group, {...current, values: {...current.values, ...changes}});
+        });
         setPolicyMessage("");
     };
     useEffect(() => setPolicyMessage(""), [group]);
@@ -493,12 +524,19 @@ function Workspace({ token, onLogout }) {
 
     /* ─────────── сохранение весов на сервер ─────────── */
     const saveCriteria = async () => {
+        if (!draft || revisedDraft || savingPolicy) return;
         setSavingPolicy(true);
         setError("");
         try {
             const res = await apiFetch("/api/v1/criteria/groups?group=" + encodeURIComponent(group), {
-                method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(policyValues(draft))
+                method:"PUT", headers:{"Content-Type":"application/json", ...revisionHeader(draft.revision)},
+                body:JSON.stringify(policyValues(draft.values))
             });
+            if (res.status === 412) {
+                setPolicyMessage("Политика изменилась, пока вы её редактировали. Ваш черновик сохранён.");
+                await loadPolicies();
+                return;
+            }
             const saved = await readResponse(res, "Проверьте значения критериев группы");
             ++policyRequest.current;
             setLoadingPolicies(false);
@@ -588,7 +626,12 @@ function Workspace({ token, onLogout }) {
                         style={{ padding: "4px 8px", fontSize: 11 }}
                         onClick={() => {
                             selectingAudit.current?.abort();
-                            try { if (me) sessionStorage.removeItem(`migration-desk:workspace:${me.id}`); }
+                            try {
+                                if (me) {
+                                    sessionStorage.removeItem(`migration-desk:workspace:${me.id}`);
+                                    sessionStorage.removeItem(`migration-desk:policy-drafts:${me.id}`);
+                                }
+                            }
                             catch { /* Signing out still works without session storage. */ }
                             onLogout();
                         }}
@@ -645,16 +688,28 @@ function Workspace({ token, onLogout }) {
                                 hint="Предпросмотр текущей политики. История аудитов сохраняет результат на момент загрузки."
                                 className="group-criteria-panel"
                                 action={canEdit && settings && <button type="button" className="primary-btn" onClick={saveCriteria}
-                                    disabled={savingPolicy || dataLoading || loadingPolicies || !osProfiles.length || !policyDrafts.has(group)}>
+                                    disabled={savingPolicy || dataLoading || loadingPolicies || !osProfiles.length || !draft || Boolean(revisedDraft)}>
                                     {savingPolicy ? "Сохраняем…" : "Сохранить политику группы"}
                                 </button>}
                             >
+                                {revisedDraft && <div className="inline-error" role="alert">
+                                    <p>Сохранённая политика изменилась. Перенесите в неё свои правки или откройте текущую версию.</p>
+                                    {revisedDraft.conflicts.length > 0 && <p>С обеих сторон изменились: {revisedDraft.conflicts.map(field => fieldLabels[field]).join(", ")}.</p>}
+                                    <div className="rules-file-actions">
+                                        <button className="ghost-btn" onClick={() => setPolicyDrafts(previous => new Map(previous).set(group, revisedDraft))}>Перенести мои правки</button>
+                                        <button className="ghost-btn" onClick={() => setPolicyDrafts(previous => {
+                                            const next = new Map(previous);
+                                            next.delete(group);
+                                            return next;
+                                        })}>Открыть сохранённую версию</button>
+                                    </div>
+                                </div>}
                                 {loadingPolicies || dataLoading ? <p role="status">Загружаем политику группы…</p> : <Criteria
                                     c={criteria}
                                     set={setCriteria}
                                     osProfiles={osProfiles}
                                     fallbackTarget={fallbackTarget}
-                                    canEdit={canEdit && Boolean(settings) && osProfiles.length > 0}
+                                    canEdit={canEdit && Boolean(settings) && osProfiles.length > 0 && !revisedDraft && !savingPolicy}
                                 />}
                             </Panel>
                             <Panel

@@ -1,3 +1,4 @@
+import { rebaseEdits, revisionHeader } from "./policyEdits";
 import { download } from "./engine";
 import { useEffect, useState, useRef } from "react";
 import { Panel } from "./ui";
@@ -146,24 +147,37 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fileNotice, setFileNotice] = useState("");
+  const [importConflicts, setImportConflicts] = useState([]);
+  const [ruleConflict, setRuleConflict] = useState(null);
+  const [ruleLoadError, setRuleLoadError] = useState("");
+  const [loadingRules, setLoadingRules] = useState(true);
   const [showImport, setShowImport] = useState(false);
   const [editing, setEditing] = useState(null);
   const fileRef = useRef(null);
   const requestVersion = useRef(0);
+  const ruleLoadVersion = useRef(0);
 
-  const loadRules = () => {
-    apiFetch("/api/v1/policy/custom-rules?group=" + encodeURIComponent(group))
-        .then(r => { if (!r.ok) throw new Error("Не удалось загрузить правила группы"); return r.json(); })
-        .then((data) => {
-          setRules(data || []);
-          if (onRulesChanged) onRulesChanged(data || []);
-        })
-        .catch(e => setError(e.message));
+  const loadRules = async () => {
+    const version = ++ruleLoadVersion.current;
+    setLoadingRules(true);
+    setRuleLoadError("");
+    try {
+      const response = await apiFetch("/api/v1/policy/custom-rules?group=" + encodeURIComponent(group));
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (version !== ruleLoadVersion.current) return;
+      setRules(data);
+      onRulesChanged?.(data);
+    } catch {
+      if (version === ruleLoadVersion.current) setRuleLoadError("Не удалось загрузить правила группы.");
+    } finally {
+      if (version === ruleLoadVersion.current) setLoadingRules(false);
+    }
   };
 
   useEffect(() => {
-    loadRules();
-    return () => { requestVersion.current += 1; };
+    void loadRules();
+    return () => { requestVersion.current += 1; ruleLoadVersion.current += 1; };
   }, []);
 
   const runNlpMatch = (query, candidateDesc = null) => {
@@ -242,14 +256,20 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
         .finally(() => setBusy(false));
   };
 
-  const handleDeleteRule = (id) => {
-    if (!canEdit) return;
-    if (!confirm("Удалить правило?")) return;
+  const handleDeleteRule = async rule => {
+    if (!canEdit || busy || !confirm("Удалить правило?")) return;
     setBusy(true);
-    apiFetch(`/api/v1/policy/custom-rules/${id}?group=${encodeURIComponent(group)}`, { method: "DELETE" })
-        .then(response => { if (!response.ok) throw new Error("Не удалось удалить правило"); return loadRules(); })
-        .catch((e) => setError(e.message))
-        .finally(() => setBusy(false));
+    setError("");
+    try {
+      const response = await apiFetch(`/api/v1/policy/custom-rules/${rule.id}?group=${encodeURIComponent(group)}`, {
+        method: "DELETE", headers: revisionHeader(rule.revision),
+      });
+      if (response.status === 412 || response.status === 404) {
+        setError("Правило изменилось. Список обновлён, проверьте правило перед удалением.");
+      } else if (!response.ok) throw new Error("Не удалось удалить правило");
+      await loadRules();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
   };
 
   const uploadRules = async (file) => {
@@ -258,6 +278,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
     setError("");
     try {
       setFileNotice("");
+      setImportConflicts([]);
       const fd = new FormData();
       fd.append("file", file);
       const res = await apiFetch("/api/v1/policy/custom-rules/upload?group=" + encodeURIComponent(group), {
@@ -266,12 +287,13 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
       });
       if (!res.ok) {
         const e = await res.json().catch(() => ({}));
-        throw new Error(e.detail || "Ошибка загрузки");
+        throw new Error(e.error?.message || "Не удалось загрузить файл.");
       }
       const result = await res.json();
-      setFileNotice(`Добавлено: ${result.added}. Дубли пропущены: ${result.skipped}.`);
+      setFileNotice(`Добавлено: ${result.added}. Совпали с сохранёнными: ${result.unchanged ?? result.skipped}. Конфликты: ${result.conflict_count ?? 0}.`);
+      setImportConflicts(result.conflict_patterns ?? []);
       setShowImport(false);
-      loadRules();
+      await loadRules();
     } catch (e) {
       setError(e.message);
     } finally {
@@ -300,18 +322,25 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
     setError("");
     setFileNotice("");
     const form = Object.fromEntries(new FormData(event.currentTarget));
+    const values = {...form, weight: Number(form.weight)};
     const suffix = editing.id ? "/" + encodeURIComponent(editing.id) : "";
     try {
       const response = await apiFetch(`/api/v1/policy/custom-rules${suffix}?group=${encodeURIComponent(group)}`, {
         method: editing.id ? "PUT" : "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({...form, weight: Number(form.weight)}),
+        headers: {"Content-Type": "application/json", ...revisionHeader(editing.revision)},
+        body: JSON.stringify(values),
       });
+      if (editing.id && (response.status === 412 || response.status === 404)) {
+        setRuleConflict({ values, removed: response.status === 404 });
+        await loadRules();
+        return;
+      }
       if (!response.ok) {
         const error = await response.json().catch(() => null);
         throw new Error(typeof error?.detail === "string" ? error.detail : "Проверьте поля правила.");
       }
       setEditing(null);
+      setRuleConflict(null);
       setFileNotice("Правило сохранено.");
       await loadRules();
     } catch (failure) { setError(failure.message); }
@@ -319,6 +348,9 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
   }
 
 
+  const latestRule = ruleConflict && rules.find(rule => rule.id === editing?.id);
+  const rebasedRule = latestRule && latestRule.revision !== editing.revision
+    ? rebaseEdits(editing, ruleConflict.values, latestRule) : null;
   const candidates = nlpResult?.candidates || [];
   const activeStatusCfg = statusOptions.find((s) => s.value === customStatus) || statusOptions[1];
 
@@ -683,7 +715,28 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
             <a href="/templates/software-rules.json" download>Шаблон JSON</a>
           </div>
           {fileNotice && <p role="status">{fileNotice}</p>}
-          {editing && <form className="manual-rule-form" key={editing.id ?? "new"} aria-label="Редактор правила ПО" onSubmit={saveRule}>
+          {importConflicts.length > 0 && <details className="unknown-details">
+            <summary>Паттерны с отличиями</summary>
+            <p>Для этих паттернов уже есть другие условия. Проверьте их в списке правил.</p>
+            <ul>{importConflicts.map(pattern => <li key={pattern}>{pattern}</li>)}</ul>
+          </details>}
+          {ruleLoadError && <div className="inline-error" role="alert"><p>{ruleLoadError}</p>
+            <button className="ghost-btn" type="button" disabled={loadingRules} onClick={() => loadRules()}>Обновить список правил</button></div>}
+          {ruleConflict && <div className="inline-error" role="alert">
+            <p>{ruleConflict.removed ? "Правило удалено. Ваши значения можно сохранить как новое правило."
+              : "Правило изменилось. Перенесите свои правки в сохранённую версию и проверьте значения перед сохранением."}</p>
+            {rebasedRule?.conflicts.length > 0 && <p>Некоторые поля изменены с обеих сторон. При переносе в них останутся ваши значения.</p>}
+            <div className="rules-file-actions">
+              <button className="ghost-btn" type="button" disabled={busy || (!ruleConflict.removed && !rebasedRule)}
+                onClick={() => {setEditing(ruleConflict.removed ? ruleConflict.values : rebasedRule.values); setRuleConflict(null);}}>
+                {ruleConflict.removed ? "Сохранить как новое" : "Перенести мои правки"}
+              </button>
+              <button className="ghost-btn" type="button" disabled={busy}
+                onClick={() => {setEditing(latestRule || null); setRuleConflict(null);}}>Открыть сохранённую версию</button>
+            </div>
+          </div>}
+          {editing && <form className="manual-rule-form" key={`${editing.id ?? "new"}:${editing.revision ?? ""}`} inert={Boolean(ruleConflict) || busy}
+            aria-label="Редактор правила ПО" onSubmit={saveRule}>
             <label className="login-field">Название программы<input className="search" name="software_name" maxLength={255} defaultValue={editing.software_name} required /></label>
             <label className="login-field">Фрагмент названия для поиска<input className="search" name="pattern" maxLength={255} defaultValue={editing.pattern} required /></label>
             <label className="login-field">Статус совместимости<select name="status" defaultValue={editing.status || "blocker"}>
@@ -728,15 +781,15 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
                     {/* 🆕 Прячем кнопку удаления, если нет прав */}
                     {canEdit && (
                         <td style={{ textAlign: "right" }}>
-                          <button className="ghost-btn" type="button" disabled={busy} onClick={() => setEditing(r)}>Изменить</button>
-                        <button aria-label={`Удалить правило ${r.software_name}`} className="ghost-btn" style={{ padding: "3px 8px", color: "var(--bad)" }} onClick={() => handleDeleteRule(r.id)}>
+                          <button className="ghost-btn" type="button" disabled={busy || Boolean(editing)} onClick={() => setEditing(r)}>Изменить</button>
+                        <button aria-label={`Удалить правило ${r.software_name}`} className="ghost-btn" style={{ padding: "3px 8px", color: "var(--bad)" }} disabled={busy || Boolean(editing)} onClick={() => handleDeleteRule(r)}>
                             ✕
                           </button>
                         </td>
                     )}
                   </tr>
               ))}
-              {!rules.length && (
+              {!loadingRules && !ruleLoadError && !rules.length && (
                   <tr>
                     <td colSpan={canEdit ? 6 : 5} className="empty" style={{ textAlign: "center", padding: "16px" }}>Зафиксированных правил пока нет</td>
                   </tr>

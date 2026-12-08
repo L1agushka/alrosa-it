@@ -2,14 +2,14 @@
 import uuid
 from pathlib import PurePath
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from ...core.database import get_db
 from ...dependencies.auth import require_viewer, require_analyst
 from ...models import User
 from ...schemas.group_policy import CustomRuleCreate
-from ...services.group_policy import get_policy
+from ...services.group_policy import get_policy, revision, verify_revision
 from ...services.nlp_matcher import nlp_matcher
 from ...services.rule_files import read_rule_file, write_rule_csv
 
@@ -28,8 +28,15 @@ def scoped_policy(db, group, lock=False):
 
 
 @router.get("/custom-rules")
-@router.get("/custom-rules/export")
 def get_custom_rules(_: Viewer, db: DB, group: Group):
+    policy = scoped_policy(db, group)
+    rules = [{**rule, "revision": revision(rule)} for rule in policy.rules]
+    db.commit()
+    return rules
+
+
+@router.get("/custom-rules/export")
+def export_custom_rules(_: Viewer, db: DB, group: Group):
     policy = scoped_policy(db, group)
     db.commit()
     return policy.rules
@@ -67,23 +74,36 @@ async def upload_custom_rules(_: Analyst, db: DB, group: Group, file: UploadFile
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     policy = scoped_policy(db, group, lock=True)
-    patterns = {r["pattern"] for r in policy.rules}
+    patterns = {rule["pattern"]: rule for rule in policy.rules}
     added = []
+    unchanged = 0
+    conflicts = []
     for rule in validated:
-        if rule.pattern not in patterns:
-            added.append({"id": str(uuid.uuid4()), **rule.model_dump()})
-            patterns.add(rule.pattern)
+        stored = patterns.get(rule.pattern)
+        incoming = rule.model_dump()
+        if stored is None:
+            new = {"id": str(uuid.uuid4()), **incoming}
+            added.append(new)
+            patterns[rule.pattern] = new
+        elif all(stored.get(field) == value for field, value in incoming.items()):
+            unchanged += 1
+        else:
+            conflicts.append(rule.pattern)
     policy.rules = [*policy.rules, *added]
     db.commit()
     return {"status": "ok", "added": len(added), "skipped": len(validated) - len(added),
+            "unchanged": unchanged, "conflict_count": len(conflicts), "conflict_patterns": list(dict.fromkeys(conflicts))[:10],
             "errors": [], "rules": added}
 
 
 @router.put("/custom-rules/{rule_id}")
-def update_custom_rule(rule_id: str, body: CustomRuleCreate, _: Analyst, db: DB, group: Group):
+def update_custom_rule(rule_id: str, body: CustomRuleCreate, _: Analyst, db: DB, group: Group,
+                       expected: Annotated[str | None, Header(alias="If-Match")] = None):
     policy = scoped_policy(db, group, lock=True)
-    if not any(rule["id"] == rule_id for rule in policy.rules):
+    current = next((rule for rule in policy.rules if rule["id"] == rule_id), None)
+    if current is None:
         raise HTTPException(404, "Правило не найдено в выбранной группе")
+    verify_revision(current, expected)
     if any(rule["id"] != rule_id and rule["pattern"] == body.pattern for rule in policy.rules):
         raise HTTPException(409, "В этой группе уже есть правило с таким паттерном")
     updated = {"id": rule_id, **body.model_dump()}
@@ -93,12 +113,14 @@ def update_custom_rule(rule_id: str, body: CustomRuleCreate, _: Analyst, db: DB,
 
 
 @router.delete("/custom-rules/{rule_id}")
-def delete_custom_rule(rule_id: str, _: Analyst, db: DB, group: Group):
+def delete_custom_rule(rule_id: str, _: Analyst, db: DB, group: Group,
+                       expected: Annotated[str | None, Header(alias="If-Match")] = None):
     policy = scoped_policy(db, group, lock=True)
-    filtered = [r for r in policy.rules if r["id"] != rule_id]
-    if len(filtered) == len(policy.rules):
+    current = next((rule for rule in policy.rules if rule["id"] == rule_id), None)
+    if current is None:
         raise HTTPException(404, "Правило не найдено в выбранной группе")
-    policy.rules = filtered
+    verify_revision(current, expected)
+    policy.rules = [rule for rule in policy.rules if rule["id"] != rule_id]
     db.commit()
     return {"status": "ok", "deleted_id": rule_id}
 
