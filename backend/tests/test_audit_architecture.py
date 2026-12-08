@@ -1,6 +1,7 @@
 """Regression, atomicity and query-budget tests on real PostgreSQL."""
 
 from dataclasses import replace
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
@@ -20,6 +21,7 @@ from app.domain.audit import (
 )
 from app.main import app
 from app.models import AuditSession, GroupPolicy as PolicyRow
+from app.services.parser import ParserError, parse_audit_file
 from app.repositories.audit import AuditRepository, AuditUnitOfWork
 from app.services.audit import AuditService, ImportAudit
 
@@ -238,6 +240,34 @@ def test_import_optional_strings_are_validated_before_sql(client):
     response = client.post("/api/v1/audit/upload", files={"file": ("invalid.csv", csv)})
     assert response.status_code == 400
     assert "user_fullname" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("extension", ["csv", "xlsx"])
+def test_import_preserves_literal_labels_and_only_defaults_blank_departments(extension):
+    fields = ["workstation_id", "department", "ram_gb", "cpu_cores", "disk_gb", "installed_software"]
+    rows = [["NA", "001", 8, 4, 120, "NULL"], ["0007", "NA", 8, 4, 120, "0009"], ["08", "", 8, 4, 120, ""]]
+    if extension == "csv":
+        data = "\n".join(",".join(map(str, row)) for row in [fields, *rows]).encode()
+    else:
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        for row in [fields, *rows]:
+            workbook.active.append(row)
+        output = BytesIO()
+        workbook.save(output)
+        data = output.getvalue()
+
+    parsed = parse_audit_file(data, "identity." + extension)
+    assert parsed["workstation_id"].to_list() == ["NA", "0007", "08"]
+    assert parsed["department"].to_list() == ["001", "NA", "Общий"]
+    assert parsed["installed_software"].to_list() == ["NULL", "0009", ""]
+
+
+def test_import_rejects_shifted_csv_rows():
+    data = b"workstation_id,department,ram_gb,cpu_cores,disk_gb,installed_software\nEXTRA,WS-1,Office,8,4,120,Known\n"
+    with pytest.raises(ParserError, match="Число полей"):
+        parse_audit_file(data, "shifted.csv")
 
 
 @pytest.mark.parametrize(

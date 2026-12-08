@@ -17,6 +17,7 @@ REQUIRED_COLUMNS: List[str] = [
     "disk_gb",
     "installed_software",
 ]
+TEXT_COLUMNS = dict.fromkeys(("workstation_id", "department", "user_fullname", "current_os", "installed_software"), str)
 
 
 class ParserError(ValueError):
@@ -40,7 +41,8 @@ def parse_audit_file(file_bytes: bytes, filename: str) -> pd.DataFrame:
                 sep=None,
                 engine="python",
                 encoding="utf-8-sig",
-                dtype={"workstation_id": str},
+                dtype=TEXT_COLUMNS,
+                keep_default_na=False,
             )
         elif lower.endswith(".xlsx"):
             # Compressed upload limits alone do not bound XLSX expansion.
@@ -50,18 +52,26 @@ def parse_audit_file(file_bytes: bytes, filename: str) -> pd.DataFrame:
                         raise ParserError("Распакованный XLSX превышает лимит 64 МиБ.")
             except BadZipFile as exc:
                 raise ParserError("Файл XLSX повреждён.") from exc
-            df = pd.read_excel(io.BytesIO(file_bytes), dtype={"workstation_id": str})
+            df = pd.read_excel(io.BytesIO(file_bytes), dtype=TEXT_COLUMNS, keep_default_na=False)
         else:
             raise ParserError(
                 "Неподдерживаемый формат файла. Допустимы CSV и Excel (.xlsx)."
             )
     except ParserError:
         raise
-    except Exception as e:
-        raise ParserError(f"Не удалось прочитать файл: {e}") from e
+    except UnicodeError:
+        message = "Сохраните CSV в кодировке UTF-8." if lower.endswith(".csv") else "Файл XLSX повреждён."
+        raise ParserError(message) from None
+    except pd.errors.EmptyDataError:
+        raise ParserError("Файл пустой или не содержит данных.") from None
+    except Exception:
+        raise ParserError("Не удалось прочитать файл. Сверьте формат и колонки с шаблоном.") from None
 
     if df.empty:
         raise ParserError("Файл пустой или не содержит данных.")
+
+    if not isinstance(df.index, pd.RangeIndex):
+        raise ParserError("Число полей в строке CSV не совпадает с заголовком. Проверьте разделители и кавычки.")
 
     missing = [col for col in REQUIRED_COLUMNS if col not in df.columns]
     if missing:
