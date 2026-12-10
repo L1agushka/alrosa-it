@@ -187,6 +187,7 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     assert material.status_code == 201
     monkeypatch.setattr(settings, 'assistant_cloud_public_enabled', True)
     monkeypatch.setattr(settings, 'assistant_endpoint', 'https://polza.ai/api/v1')
+    monkeypatch.setattr(settings, 'assistant_cloud_proxy', 'socks5h://host.docker.internal:20808')
     captured = []
     rate_limited = False
     real_client = httpx.Client
@@ -201,6 +202,7 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     def client_factory(**kwargs):
         assert kwargs['follow_redirects'] is False
         assert kwargs['trust_env'] is False
+        assert kwargs.pop('proxy') == 'socks5h://host.docker.internal:20808'
         return real_client(transport=httpx.MockTransport(capture), **kwargs)
 
     monkeypatch.setattr('app.integrations.migration_provider.httpx.Client', client_factory)

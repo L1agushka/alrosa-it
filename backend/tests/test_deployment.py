@@ -10,6 +10,7 @@ from app.services.deployment import validate_production_secrets, verify_producti
 def test_production_rejects_sample_credentials():
     settings = Settings(
         deployment_mode="production", _env_file=None, secret_key=DEMO_SECRET_KEY,
+        assistant_cloud_public_enabled=False,
         database_url=f"postgresql+psycopg://app:{DEMO_DB_PASSWORD}@localhost/database",
     )
     with pytest.raises(RuntimeError, match="SECRET_KEY"):

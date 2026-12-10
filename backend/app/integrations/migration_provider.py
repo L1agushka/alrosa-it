@@ -189,16 +189,22 @@ def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[Migr
                "response_format": {"type": "json_object"}, "reasoning": {"effort": "low"}}
     if cloud:
         payload["provider"] = {"only": ["openai"], "allow_fallbacks": False}
+    proxy = (settings.assistant_cloud_proxy or None) if cloud else None
     try:
         with httpx.Client(timeout=httpx.Timeout(90 if cloud else 60, connect=10),
-                          follow_redirects=False, trust_env=False) as client:
+                          follow_redirects=False, trust_env=False, proxy=proxy) as client:
             with client.stream("POST", endpoint + "/chat/completions",
                 headers={"Authorization": "Bearer " + settings.assistant_api_key, "Accept-Encoding": "identity"},
                 json=payload) as response:
-                if response.status_code == 429:
-                    raise ProviderError("provider_rate_limited")
                 if response.status_code != 200:
-                    raise ProviderError("provider_unavailable")
+                    code = {
+                        400: "provider_request_rejected",
+                        401: "provider_auth_failed",
+                        402: "provider_budget_exceeded",
+                        403: "provider_access_denied",
+                        429: "provider_rate_limited",
+                    }.get(response.status_code, "provider_unavailable")
+                    raise ProviderError(code)
                 payload = decode_model_json(bounded_response_body(response).decode("utf-8"))
         content = payload["choices"][0]["message"]["content"]
         if not isinstance(content, str):
