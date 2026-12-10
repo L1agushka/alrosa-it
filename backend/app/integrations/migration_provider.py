@@ -74,6 +74,12 @@ def local_model_endpoint() -> str | None:
         pass
     return None
 
+
+def registry_model_endpoint() -> str | None:
+    cloud = cloud_model_endpoint()
+    return cloud if cloud == RESPONSES_CLOUD_ENDPOINT else local_model_endpoint()
+
+
 class ProviderError(RuntimeError):
     def __init__(self, code: str):
         self.code = code
@@ -198,13 +204,10 @@ def responses_text(payload: dict[str, Any]) -> str:
     return "".join(parts)
 
 
-def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[MigrationAnswer, dict[str, int]]:
-    """One bounded request; no silent retries, fictional fallback or tool execution."""
-    cloud = isinstance(request, CloudBrief)
-    endpoint = cloud_model_endpoint() if cloud else local_model_endpoint()
+def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeout: int) -> tuple[dict, dict[str, int]]:
     if endpoint is None:
         raise ProviderError("model_endpoint_forbidden")
-    messages = cloud_messages(request) if isinstance(request, CloudBrief) else request
+    cloud = endpoint in {CHAT_CLOUD_ENDPOINT, RESPONSES_CLOUD_ENDPOINT}
     responses_api = endpoint == RESPONSES_CLOUD_ENDPOINT
     if responses_api:
         path = "/responses"
@@ -220,7 +223,7 @@ def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[Migr
             payload["provider"] = {"only": ["openai"], "allow_fallbacks": False}
     proxy = (settings.assistant_cloud_proxy or None) if cloud else None
     try:
-        with httpx.Client(timeout=httpx.Timeout(90 if cloud else 60, connect=10),
+        with httpx.Client(timeout=httpx.Timeout(timeout, connect=min(10, timeout)),
                           follow_redirects=False, trust_env=False, proxy=proxy) as client:
             with client.stream("POST", endpoint + path,
                 headers={"Authorization": "Bearer " + settings.assistant_api_key, "Accept-Encoding": "identity"},
@@ -238,10 +241,22 @@ def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[Migr
         content = responses_text(payload) if responses_api else payload["choices"][0]["message"]["content"]
         if not isinstance(content, str):
             raise ProviderError("provider_invalid_response")
-        return MigrationAnswer.model_validate(decode_model_json(content)), normalize_usage(payload.get("usage"))
+        return decode_model_json(content), normalize_usage(payload.get("usage"))
     except ProviderError:
         raise
     except httpx.TimeoutException as exc:
         raise ProviderError("provider_request_timeout") from exc
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as exc:
+        raise ProviderError("provider_invalid_response") from exc
+
+
+def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[MigrationAnswer, dict[str, int]]:
+    """One bounded request with the existing public or loopback policy."""
+    cloud = isinstance(request, CloudBrief)
+    endpoint = cloud_model_endpoint() if cloud else local_model_endpoint()
+    messages = cloud_messages(request) if cloud else request
+    content, usage = complete_json(messages, endpoint, timeout=90 if cloud else 60)
+    try:
+        return MigrationAnswer.model_validate(content), usage
+    except ValueError as exc:
         raise ProviderError("provider_invalid_response") from exc

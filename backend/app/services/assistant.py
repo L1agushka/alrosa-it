@@ -8,7 +8,7 @@ from decimal import Decimal, ROUND_UP
 from uuid import UUID
 from ..core.config import settings
 from ..domain.errors import AuditError
-from ..integrations.migration_provider import PUBLIC_PRODUCTS, PublicProduct, CloudBrief, cloud_messages, cloud_model_endpoint, complete_migration, local_model_endpoint, ProviderError
+from ..integrations.migration_provider import PUBLIC_PRODUCTS, PublicProduct, CloudBrief, cloud_messages, cloud_model_endpoint, complete_json, complete_migration, local_model_endpoint, registry_model_endpoint, ProviderError
 from ..repositories.assistant import AssistantUnitOfWork
 from ..schemas.assistant import ConversationCreate, ConversationRead, InventoryChange, InventorySelector, InventoryUpdates, MaterialRead, MigrationAnswer, TurnAuditSource, TurnCreate, TurnRead
 from ..schemas.migration_conditions import Condition, Conditions, ConditionsCommand, ConditionsHistory, ConditionsRevision, PlanConfirmation, PlanReceipt, Step
@@ -18,15 +18,15 @@ from .inventory_edits import propose, inventory_csv
 from .local_assistant import PLACE_QUESTION, answer_for_place, offline_answer
 from .rule_impact import simulate_exact_allow
 from .materials import find_sources, read_material
+from . import registry_assistant
 from .audit import AuditService, ImportAudit, parse_inventory
 from ..repositories.audit import AuditUnitOfWork
 
 logger = logging.getLogger(__name__)
 
 SYSTEM = """Ты ассистент руководителя миграции рабочих мест на отечественную ОС и офисное ПО.
-Ты адаптирован из диалогового помощника Синоникса: уточняешь условия, сохраняешь контекст,
-готовишь редактируемую схему, различаешь факты пользователя, неизвестное и предложения.
-Не проектируй внедрение Синоникса, диоды, межсетевые обмены, если этого не требует сам пользователь.
+Уточняй условия, сохраняй контекст, готовь редактируемую схему и различай факты,
+неизвестное и предложения. Работай с задачами миграции рабочих мест.
 Веди пользователя: выясни подразделение, текущие приложения и рабочие сценарии, версии целевой ОС
 и офиса, периферию, интеграции и ограничения. Задавай до 3 важных вопросов за ход, не повторяй
 уже полученные ответы. Предлагай короткие варианты ответа. Разрешай ответ «Не знаю».
@@ -79,14 +79,30 @@ class AssistantService:
         model_free = self.repository.model_free(owner_id)
         allow_models = not model_free and settings.assistant_budget_usd > 0
         local_model = bool(allow_models and local_model_endpoint())
+        registry_available = bool(settings.assistant_budget_usd > 0 and registry_model_endpoint())
         return {"configured": True, "mode": "local_model" if local_model else "offline",
                 "cloud_available": bool(allow_models and cloud_model_endpoint()),
                 "privacy_mode": model_free,
-                "notice": "Реестр и диалог обрабатываются внутри установки."}
+                "registry_model_available": registry_available,
+                "registry_model_access": self.repository.registry_access(owner_id),
+                "registry_model_external": registry_available and registry_model_endpoint() == cloud_model_endpoint()}
 
     def set_privacy(self, owner_id: int, enabled: bool) -> bool:
         with self.work:
             return self.repository.set_model_free(owner_id, enabled)
+
+    def set_registry_access(self, owner_id: int, enabled: bool) -> bool:
+        if enabled and (not registry_model_endpoint() or settings.assistant_budget_usd <= 0):
+            raise AuditError("registry_model_unavailable", "Модель для анализа реестра недоступна на этом стенде", 503)
+        with self.work:
+            return self.repository.set_registry_access(owner_id, enabled)
+
+    def call_registry_model(self, owner_id: int, messages: list[dict[str, str]]):
+        with self.work:
+            self.repository.lock_model_dispatch(owner_id)
+            if not self.repository.registry_access(owner_id):
+                raise ProviderError("registry_model_access_revoked")
+            return complete_json(messages, registry_model_endpoint(), timeout=45)
 
     def call_model(self, owner_id: int, request: CloudBrief | list[dict[str, str]]):
         # Shared for this account only. Enabling privacy waits until calls already dispatched finish.
@@ -311,6 +327,11 @@ class AssistantService:
 
     def send(self, id_: str, owner_id: int, admin: bool, command: TurnCreate) -> TurnRead:
         chat = self.repository.owned(id_, owner_id)
+        if command.registry_model:
+            if not self.repository.registry_access(owner_id):
+                raise AuditError("registry_model_access_revoked", "Доступ модели к реестру выключен в настройках", 403)
+            if not chat.audit_session_id:
+                raise AuditError("registry_model_requires_audit", "Сначала подключите реестр к этому диалогу", 422)
         cloud = None
         if command.cloud_task:
             if not self.status(owner_id)["cloud_available"]:
@@ -366,12 +387,15 @@ class AssistantService:
             saved = next(iter(self.repository.condition_versions(id_, limit=1)), None)
             if saved and saved.audit_id == chat.audit_session_id:
                 context["confirmed_conditions"] = saved.conditions.model_dump(mode="json")
-            if not command.message.startswith("Ответы на уточнения:"):
+            if not command.clarification or command.registry_model:
                 latest_materials = {}
                 for row in self.repository.materials(id_):
                     latest_materials.setdefault(row.name, row)
                 query = command.message.split(":", 1)[1] if command.message.casefold().startswith("по материалам:") else command.message
                 citations = [item.model_dump() for item in find_sources(query, list(latest_materials.values()))]
+        if command.registry_model:
+            return self.send_registry_turn(id_, owner_id, admin, chat.audit_session_id, command,
+                                           context, history, citations, suggestions)
         if cloud is None and self.status(owner_id)["mode"] == "offline":
             answer = offline_answer(command.message, context)
             match = PLACE_QUESTION.match(command.message.strip()) if chat.audit_session_id else None
@@ -429,3 +453,48 @@ class AssistantService:
                          + Decimal(usage["completion_tokens"]) * Decimal(str(settings.assistant_output_usd_per_million))) / Decimal(1_000_000)
         with self.work:
             return self.repository.finish(turn.id, answer.model_dump(mode="json", exclude_unset=True), usage, estimated, None, citations or None, suggestions or None)
+
+    def send_registry_turn(self, id_: str, owner_id: int, admin: bool, audit_id: int, command: TurnCreate,
+                           context: dict, history: list[TurnRead], sources: list[dict], suggestions: dict | None) -> TurnRead:
+        if not registry_model_endpoint() or settings.assistant_budget_usd <= 0:
+            raise AuditError("registry_model_unavailable", "Модель для анализа реестра недоступна на этом стенде", 503)
+        sources_by_ref = {f"source_{index}": source for index, source in enumerate(sources, 1)}
+        opted_in_history = [turn for turn in history if turn.registry_model and turn.response and turn.base_audit_id == audit_id]
+        messages = registry_assistant.registry_messages(SYSTEM, command.message, context, sources_by_ref, opted_in_history)
+        limit = Decimal(str(settings.assistant_budget_usd))
+        with self.work:
+            turn, created = self.repository.reserve(id_, owner_id, str(command.request_id), command.message,
+                estimated_reservation(messages), limit, audit_id, registry_model=True)
+        if not created:
+            return turn
+
+        dispatched = False
+
+        def dispatch(request: list[dict[str, str]]):
+            nonlocal dispatched
+            if dispatched:
+                with self.work:
+                    self.repository.allocate_budget(self.repository.lock_budget(), estimated_reservation(request), limit)
+            dispatched = True
+            return self.call_registry_model(owner_id, request)
+
+        def read_page(query: registry_assistant.RegistryPage):
+            if self.repository.accessible_audit(audit_id, owner_id, admin) is None:
+                raise ProviderError("registry_model_access_revoked")
+            return registry_assistant.page(self.repository, audit_id, query)
+
+        try:
+            answer, usage, citations = registry_assistant.analyse(messages, sources_by_ref, dispatch, read_page)
+            if answer.changes:
+                propose(self.repository.inventory(audit_id), answer.changes)
+        except (ProviderError, AuditError) as exc:
+            logger.warning("Registry assistant failed turn=%s code=%s", turn.id, exc.code)
+            with self.work:
+                return self.repository.finish(turn.id, None, None, None, exc.code)
+        estimated = None
+        if "prompt_tokens" in usage and "completion_tokens" in usage:
+            estimated = (Decimal(usage["prompt_tokens"]) * Decimal(str(settings.assistant_input_usd_per_million))
+                         + Decimal(usage["completion_tokens"]) * Decimal(str(settings.assistant_output_usd_per_million))) / Decimal(1_000_000)
+        with self.work:
+            return self.repository.finish(turn.id, answer.model_dump(mode="json", exclude_unset=True), usage,
+                                          estimated, None, citations or None, suggestions or None)

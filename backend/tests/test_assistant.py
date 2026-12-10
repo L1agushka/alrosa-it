@@ -323,6 +323,65 @@ def editable(assistant, monkeypatch):
         if policy: db.delete(policy)
 
 
+def test_registry_model_reads_scoped_rows_and_returns_checked_proposal(editable, monkeypatch):
+    client, chat, base, _ = editable
+    monkeypatch.setattr(settings, "assistant_endpoint", "https://api.voidluv.com/v1")
+    monkeypatch.setattr(settings, "assistant_cloud_public_enabled", True)
+    prefix = f"/api/v1/assistant/conversations/{chat}"
+    prompt = {"request_id": str(uuid4()), "message": "Для EDIT-1 уточни ОЗУ и предложи 32 ГБ", "registry_model": True}
+    assert client.post(prefix + "/turns", json=prompt).status_code == 403
+    assert client.put("/api/v1/assistant/registry-access", json={"enabled": True}).json() == {"enabled": True}
+    assert client.get("/api/v1/assistant/status").json()["registry_model_external"] is True
+    material = client.post(prefix + "/materials", files={"file": ("requirements.txt", "Требования: ОЗУ для рабочего места EDIT-1 — 32 ГБ.")})
+    assert material.status_code < 300, material.text
+    calls = []
+
+    def complete(messages, endpoint, *, timeout):
+        calls.append(list(messages))
+        assert endpoint == "https://api.voidluv.com/v1"
+        if len(calls) == 1:
+            assert '"ref":"source_1"' in str(messages)
+            assert "user_fullname" not in messages[1]["content"]
+            return {"read_rows": {"workstation_ids": ["EDIT-1"], "software": "unknown", "ram_below_gb": 16}}, {}
+        result = json.loads(messages[-1]["content"].split(": ", 1)[1])
+        assert result["matched"] == 1 and result["next_offset"] is None
+        row, = result["rows"]
+        assert row["workstation_id"] == "EDIT-1" and row["ram_gb"] == 8 and "user_fullname" not in row
+        return {"answer": {"message": "У EDIT-1 было 8 ГБ. Предлагаю 32 ГБ.", "changes": [
+            {"reason": "Уточнение по материалам", "selector": {"workstation_ids": ["EDIT-1"]}, "updates": {"ram_gb": 32}}
+        ]}, "citations": ["source_1"]}, {}
+
+    monkeypatch.setattr("app.services.assistant.complete_json", complete)
+    response = client.post(prefix + "/turns", json=prompt)
+    turn = response.json()
+    assert turn["status"] == "succeeded", response.text
+    assert len(calls) == 2 and turn["registry_model"]
+    assert turn["material_sources"][0]["name"] == "requirements.txt"
+    preview = client.get(prefix + f"/changes/{turn['id']}").json()
+    assert preview["affected_rows"] == 1
+    assert client.get(f"/api/v1/audit/history/{base}").json()["workstations"][0]["ram_gb"] == 8
+    assert client.post(prefix + "/turns", json=prompt).json()["id"] == turn["id"]
+    assert len(calls) == 2
+
+    client.put("/api/v1/assistant/privacy", json={"enabled": True}).raise_for_status()
+    client.put("/api/v1/assistant/privacy", json={"enabled": False}).raise_for_status()
+    assert client.get("/api/v1/assistant/status").json()["registry_model_access"] is False
+    assert client.post(prefix + "/turns", json={**prompt, "request_id": str(uuid4())}).status_code == 403
+    assert len(calls) == 2
+
+
+def test_registry_reply_rejects_unknown_source_and_personal_field():
+    from app.services.registry_assistant import analyse
+
+    def reject(reply, code):
+        with pytest.raises(ProviderError, match=code):
+            analyse([], {}, lambda _: (reply, {}), lambda _: pytest.fail("unexpected registry read"))
+
+    reject({"answer": {"message": "Итог"}, "citations": ["source_99"]}, "provider_unauthorized_citation")
+    reject({"answer": {"message": "Итог", "changes": [{"reason": "Правка", "selector": {"workstation_ids": ["EDIT-1"]},
+            "updates": {"user_fullname": "Тест"}}]}}, "registry_model_personal_field")
+
+
 def test_prompt_edit_preview_apply_and_idempotency(editable):
     client,id_,base,turn = editable
     before = client.get(f'/api/v1/audit/history/{base}').json()

@@ -161,11 +161,14 @@ class TurnCreate(StrictModel):
     request_id: UUID
     message: str = Field(min_length=1, max_length=6000)
     cloud_task: Literal["plan", "compatibility", "risks"] | None = None
+    registry_model: bool = Field(default=False, strict=True)
     department_move: DepartmentMove | None = None
     clarification: ClarificationSubmission | None = None
 
     @model_validator(mode="after")
     def clarification_is_private(self):
+        if self.registry_model and (self.cloud_task or self.department_move):
+            raise ValueError("Подключение модели к реестру используется только в диалоге")
         if self.clarification and (self.cloud_task or self.department_move):
             raise ValueError("Уточнения отправляются отдельным действием")
         return self
@@ -204,6 +207,7 @@ class TurnRead(BaseModel):
     error_code: str | None
     created_at: datetime
     base_audit_id: int | None = None
+    registry_model: bool = False
     applied_audit_id: int | None = None
     material_sources: list[MaterialSource] | None = None
     condition_suggestions: dict[ConditionKey, str] | None = None

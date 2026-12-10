@@ -91,6 +91,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const latestAnswer = turns.findLast(turn => turn.response);
   const newChatAudit = draftAuditId ?? (showcase ? currentSessionId : null);
   const attachedAudit = active ? selectedChat?.audit_session_id ?? null : newChatAudit;
+  const useRegistryModel = Boolean(attachedAudit && status?.registry_model_access && status?.registry_model_available);
   const transfer = transferTurn?.base_audit_id === attachedAudit && turns.some(turn=>turn.id===transferTurn.id) ? transferTurn.condition_suggestions : null;
   const hasSide = Boolean(active || selectedRevision || register.rows.length);
   const storageKey = `alrosa-conversation:${owner}`;
@@ -201,7 +202,8 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       const requestId = randomId();
       const pending = { id: requestId, request_id: requestId, prompt: text, status: 'pending' };
       setTurns(old => [...old, pending]);
-      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask, department_move: departmentMove, clarification }), signal: controller.signal });
+      const registryModel = useRegistryModel && !cloudTask && !departmentMove;
+      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask, department_move: departmentMove, clarification, registry_model: registryModel }), signal: controller.signal });
       if (activeRef.current !== chatId) return;
       setTurns(old => old.map(turn => turn.id === requestId ? result : turn));
       if (result.status === 'failed') setError('Модель не смогла завершить ответ. Сообщение сохранено; можно повторить запрос.');
@@ -236,7 +238,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
           <option value="">Новый план перехода</option>{chats.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
         </select>
         <button className="icon-button" aria-label="Новый диалог" title="Новый диалог" onClick={fresh} disabled={busy || uploading || attaching}><Icon name="plus"/></button>
-        <span className="connection-state">{status ? (status.privacy_mode ? 'Режим конфиденциальности' : status.mode === 'local_model' ? 'Модель внутри контура' : 'Офлайн-режим') : 'Подключаем…'}</span>
+        <span className="connection-state">{status ? (useRegistryModel ? 'Модель анализирует реестр' : status.privacy_mode ? 'Режим конфиденциальности' : status.mode === 'local_model' ? 'Модель внутри контура' : 'Офлайн-режим') : 'Подключаем…'}</span>
       </div>
       {hasSide && <div className="mobile-workspace-tabs"><button aria-pressed={mobileView === 'dialogue'} onClick={() => setMobileView('dialogue')}>Диалог</button><button aria-pressed={mobileView === 'diagram'} onClick={() => setMobileView('diagram')}>Результаты</button></div>}
       <div className="dialogue-stream" aria-busy={loading}>
@@ -266,7 +268,8 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       </div>
       <div className="composer-area">
         {error && <div role="alert" className="inline-error"><p>{error}</p>{active && <button onClick={() => open(active)} disabled={busy}>Обновить диалог</button>}</div>}
-        {status?.mode === 'offline' && <p className="context-note">{status.privacy_mode && "Режим конфиденциальности включён. "}Офлайн доступны схемы, формы уточнений и команды для ОЗУ, диска и числа ядер.</p>}
+        {useRegistryModel && <p className="context-note">{status.registry_model_external ? 'Запрос будет передан внешней модели вместе с нужными данными этого реестра.' : 'Запрос и данные реестра обрабатывает модель внутри контура.'} Перед применением правок вы увидите изменения.</p>}
+        {!useRegistryModel && status?.mode === 'offline' && <p className="context-note">{status.privacy_mode && "Режим конфиденциальности включён. "}Офлайн доступны схемы, формы уточнений и команды для ОЗУ, диска и числа ядер.</p>}
         {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
         <div className="audit-attachment"><Icon name="file"/><span>{attachedAudit ? `Подключён аудит №${attachedAudit}` : 'Реестр не подключён'}</span>
           {auditSessions.length>0&&<details className="audit-picker">

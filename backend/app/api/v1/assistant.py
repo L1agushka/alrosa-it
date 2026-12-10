@@ -41,6 +41,11 @@ def set_privacy(command: PrivacySettings, app: Service, current: Viewer) -> Priv
     return PrivacySettings(enabled=app.set_privacy(current.id, command.enabled))
 
 
+@router.put("/registry-access", response_model=PrivacySettings)
+def set_registry_access(command: PrivacySettings, app: Service, current: Viewer) -> PrivacySettings:
+    return PrivacySettings(enabled=app.set_registry_access(current.id, command.enabled))
+
+
 class PublicSoftwareRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product: PublicProduct

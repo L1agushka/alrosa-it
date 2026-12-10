@@ -1,6 +1,6 @@
 """Private migration conversations and durable, conservatively budgeted turns."""
 from datetime import datetime
-from sqlalchemy import Column, String, Integer, ForeignKey, DateTime, Text, JSON, Numeric, UniqueConstraint
+from sqlalchemy import Boolean, Column, String, Integer, ForeignKey, DateTime, Text, JSON, Numeric, UniqueConstraint, false
 from ..core.database import Base
 
 
@@ -28,6 +28,7 @@ class AssistantTurn(Base):
     estimated_usd = Column(Numeric(12, 8), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     base_audit_id = Column(Integer, ForeignKey("audit_sessions.id"), nullable=True)
+    registry_model = Column(Boolean, nullable=False, server_default=false())
     applied_audit_id = Column(Integer, ForeignKey("audit_sessions.id"), nullable=True)
     material_sources = Column(JSON, nullable=True)
     condition_suggestions = Column(JSON, nullable=True)

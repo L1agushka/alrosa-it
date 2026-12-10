@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
-from sqlalchemy import case, select, func
+from sqlalchemy import JSON, case, cast, exists, select, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 from ..domain.errors import AuditError
@@ -28,14 +28,33 @@ class AssistantRepository:
     def lock_model_dispatch(self, owner_id: int) -> None:
         self.db.execute(select(func.pg_advisory_xact_lock_shared(PRIVACY_LOCK_NAMESPACE, owner_id)))
 
-    def set_model_free(self, owner_id: int, enabled: bool) -> bool:
+    def registry_access(self, owner_id: int) -> bool:
+        query = select(User.llm_registry_access).where(
+            User.id == owner_id, User.is_active.is_(True), User.llm_privacy_mode.is_(False),
+        )
+        return self.db.scalar(query) is True
+
+    def _lock_account(self, owner_id: int) -> User:
         self.db.execute(select(func.pg_advisory_xact_lock(PRIVACY_LOCK_NAMESPACE, owner_id)))
         user = self.db.scalar(select(User).where(
             User.id == owner_id, User.is_active.is_(True),
         ).with_for_update().execution_options(populate_existing=True))
         if user is None:
             raise AuditError("account_unavailable", "Учётная запись недоступна", 403)
+        return user
+
+    def set_model_free(self, owner_id: int, enabled: bool) -> bool:
+        user = self._lock_account(owner_id)
         user.llm_privacy_mode = enabled
+        if enabled:
+            user.llm_registry_access = False
+        return enabled
+
+    def set_registry_access(self, owner_id: int, enabled: bool) -> bool:
+        user = self._lock_account(owner_id)
+        if enabled and user.llm_privacy_mode:
+            raise AuditError("privacy_mode_enabled", "Сначала отключите режим конфиденциальности", 409)
+        user.llm_registry_access = enabled
         return enabled
 
     def owned(self, id_: str, owner_id: int, *, lock: bool = False) -> Conversation:
@@ -203,7 +222,7 @@ class AssistantRepository:
         budget.allocated_usd += cost
 
     def reserve(self, conversation_id: str, owner_id: int, request_id: str, prompt: str,
-                cost: Decimal, limit: Decimal, expected_base: int | None) -> tuple[TurnRead, bool]:
+                cost: Decimal, limit: Decimal, expected_base: int | None, *, registry_model: bool = False) -> tuple[TurnRead, bool]:
         budget = self.lock_budget()
         chat = self.owned(conversation_id, owner_id, lock=True)
         if chat.audit_session_id != expected_base:
@@ -211,20 +230,21 @@ class AssistantRepository:
         existing = self.db.scalar(select(AssistantTurn).where(
             AssistantTurn.conversation_id == conversation_id, AssistantTurn.request_id == request_id))
         if existing:
-            if existing.prompt != prompt:
+            if existing.prompt != prompt or existing.registry_model != registry_model:
                 raise AuditError("request_id_conflict", "Этот идентификатор уже использован для другого сообщения", 409)
             result = TurnRead.model_validate(existing)
             return result, False
         pending = self.db.scalar(select(AssistantTurn).where(
             AssistantTurn.conversation_id == conversation_id, AssistantTurn.status == "pending"))
-        if pending and pending.created_at > datetime.utcnow() - timedelta(seconds=120):
-            raise AuditError("conversation_busy", "Ответ ещё формируется. Дождитесь завершения", 409)
         if pending:
+            timeout = 240 if pending.registry_model else 120
+            if pending.created_at > datetime.utcnow() - timedelta(seconds=timeout):
+                raise AuditError("conversation_busy", "Ответ ещё формируется. Дождитесь завершения", 409)
             pending.status, pending.error_code = "failed", "request_interrupted"
         self.allocate_budget(budget, cost, limit)
         row = AssistantTurn(id=str(uuid4()), conversation_id=conversation_id,
             request_id=request_id, status="pending", prompt=prompt, reserved_usd=cost,
-            base_audit_id=expected_base)
+            base_audit_id=expected_base, registry_model=registry_model)
         self.db.add(row)
         self.db.flush()
         result = TurnRead.model_validate(row)
@@ -239,6 +259,30 @@ class AssistantRepository:
             row.cpu_cores, row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os)
             for row in self.db.scalars(select(Workstation).where(Workstation.audit_session_id == audit_id)
                                       .order_by(Workstation.id)))
+
+    def registry_page(self, audit_id: int, *, offset: int, limit: int, workstation_ids: list[str],
+                      department: str | None, wave: int | None, software: str | None,
+                      ram_below_gb: int | None) -> tuple[int, list[Workstation]]:
+        filters = [Workstation.audit_session_id == audit_id]
+        if workstation_ids:
+            filters.append(Workstation.workstation_ext_id.in_(workstation_ids))
+        if department is not None:
+            filters.append(Workstation.department == department)
+        if wave is not None:
+            filters.append(Workstation.assessment.has(Assessment.wave == wave))
+        if ram_below_gb is not None:
+            filters.append(Workstation.ram_gb < ram_below_gb)
+        if software is not None:
+            raw = Workstation.installed_software
+            array = case((func.json_typeof(raw) == "array", raw), else_=cast("[]", JSON))
+            names = func.json_array_elements_text(array).column_valued("name")
+            filters.append(exists(select(1).where(names.icontains(software, autoescape=True))))
+        load = selectinload(Workstation.assessment).options(
+            selectinload(Assessment.blockers), selectinload(Assessment.target_os),
+        )
+        count = self.db.scalar(select(func.count(Workstation.id)).where(*filters)) or 0
+        query = select(Workstation).where(*filters).options(load).order_by(Workstation.id).offset(offset).limit(limit)
+        return count, list(self.db.scalars(query))
 
     def turn(self, conversation_id: str, turn_id: str, *, lock: bool = True) -> AssistantTurn:
         query = select(AssistantTurn).where(AssistantTurn.conversation_id == conversation_id, AssistantTurn.id == turn_id)
