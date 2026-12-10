@@ -183,14 +183,18 @@ def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[Migr
     if endpoint is None:
         raise ProviderError("model_endpoint_forbidden")
     messages = cloud_messages(request) if isinstance(request, CloudBrief) else request
+    payload = {"model": settings.assistant_model, "messages": messages,
+               "max_tokens": settings.assistant_max_output_tokens,
+               "response_format": {"type": "json_object"}, "reasoning": {"effort": "low"}}
+    if isinstance(request, CloudBrief):
+        payload["provider"] = {"only": ["openai/flex"], "allow_fallbacks": False}
     try:
         with httpx.Client(timeout=httpx.Timeout(60, connect=10), follow_redirects=False, trust_env=False) as client:
             with client.stream("POST", endpoint + "/chat/completions",
                 headers={"Authorization": "Bearer " + settings.assistant_api_key, "Accept-Encoding": "identity"},
-                json={"model": settings.assistant_model, "messages": messages,
-                      "max_tokens": settings.assistant_max_output_tokens,
-                      "response_format": {"type": "json_object"},
-                      "reasoning": {"effort": "low"}}) as response:
+                json=payload) as response:
+                if response.status_code == 429:
+                    raise ProviderError("provider_rate_limited")
                 if response.status_code != 200:
                     raise ProviderError("provider_unavailable")
                 payload = decode_model_json(bounded_response_body(response).decode("utf-8"))
@@ -200,5 +204,7 @@ def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[Migr
         return MigrationAnswer.model_validate(decode_model_json(content)), normalize_usage(payload.get("usage"))
     except ProviderError:
         raise
+    except httpx.TimeoutException as exc:
+        raise ProviderError("provider_request_timeout") from exc
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as exc:
         raise ProviderError("provider_invalid_response") from exc

@@ -188,11 +188,14 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     monkeypatch.setattr(settings, 'assistant_cloud_public_enabled', True)
     monkeypatch.setattr(settings, 'assistant_endpoint', 'https://polza.ai/api/v1')
     captured = []
+    rate_limited = False
     real_client = httpx.Client
 
     def capture(request):
         assert str(request.url) == 'https://polza.ai/api/v1/chat/completions'
         captured.append(json.loads(request.content))
+        if rate_limited:
+            return httpx.Response(429)
         return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps(ANSWER)}}]})
 
     def client_factory(**kwargs):
@@ -208,11 +211,17 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
         'message': 'PRIVATE-EMPLOYEE SECRET-DEVICE secret-register.csv'})
     assert response.status_code == 200 and response.json()['status'] == 'succeeded'
     assert len(captured) == 1
+    assert captured[0]["provider"] == {"only": ["openai/flex"], "allow_fallbacks": False}
+    assert captured[0]["reasoning"] == {"effort": "low"}
     payload = str(captured[0]['messages'])
     for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'PRIVATE-INTEGRATION', 'PRIVATE-MATERIAL', 'private-policy.md', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
         assert private not in payload
     assert captured[0]['messages'][-1] == {'role': 'user', 'content': 'Задача: предложи шаги миграции.'}
     assert response.json()['response']['changes'] == []
+    rate_limited = True
+    limited = client.post(path, json={'request_id': str(uuid4()), 'cloud_task': 'plan', 'message': 'Общий план'})
+    assert limited.json()['error_code'] == 'provider_rate_limited'
+    assert len(captured) == 2
 
 
 def test_durable_budget_reservation_blocks_calls(assistant, monkeypatch):
