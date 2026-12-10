@@ -179,17 +179,19 @@ def decode_model_json(text: str) -> dict[str, Any]:
 
 def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[MigrationAnswer, dict[str, int]]:
     """One bounded request; no silent retries, fictional fallback or tool execution."""
-    endpoint = cloud_model_endpoint() if isinstance(request, CloudBrief) else local_model_endpoint()
+    cloud = isinstance(request, CloudBrief)
+    endpoint = cloud_model_endpoint() if cloud else local_model_endpoint()
     if endpoint is None:
         raise ProviderError("model_endpoint_forbidden")
     messages = cloud_messages(request) if isinstance(request, CloudBrief) else request
     payload = {"model": settings.assistant_model, "messages": messages,
                "max_tokens": settings.assistant_max_output_tokens,
                "response_format": {"type": "json_object"}, "reasoning": {"effort": "low"}}
-    if isinstance(request, CloudBrief):
-        payload["provider"] = {"only": ["openai/flex"], "allow_fallbacks": False}
+    if cloud:
+        payload["provider"] = {"only": ["openai"], "allow_fallbacks": False}
     try:
-        with httpx.Client(timeout=httpx.Timeout(60, connect=10), follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(timeout=httpx.Timeout(90 if cloud else 60, connect=10),
+                          follow_redirects=False, trust_env=False) as client:
             with client.stream("POST", endpoint + "/chat/completions",
                 headers={"Authorization": "Bearer " + settings.assistant_api_key, "Accept-Encoding": "identity"},
                 json=payload) as response:

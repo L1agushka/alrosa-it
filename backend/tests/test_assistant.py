@@ -211,7 +211,7 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
         'message': 'PRIVATE-EMPLOYEE SECRET-DEVICE secret-register.csv'})
     assert response.status_code == 200 and response.json()['status'] == 'succeeded'
     assert len(captured) == 1
-    assert captured[0]["provider"] == {"only": ["openai/flex"], "allow_fallbacks": False}
+    assert captured[0]["provider"] == {"only": ["openai"], "allow_fallbacks": False}
     assert captured[0]["reasoning"] == {"effort": "low"}
     payload = str(captured[0]['messages'])
     for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'PRIVATE-INTEGRATION', 'PRIVATE-MATERIAL', 'private-policy.md', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
