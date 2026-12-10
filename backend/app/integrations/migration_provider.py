@@ -16,6 +16,8 @@ from ..schemas.assistant import MigrationAnswer
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 RESPONSE_CHUNK_BYTES = 64 * 1024
 RAG_RESPONSE_MAX_CHARS = 32000
+CHAT_CLOUD_ENDPOINT = "https://polza.ai/api/v1"
+RESPONSES_CLOUD_ENDPOINT = "https://api.voidluv.com/v1"
 
 PublicProduct = Literal["autocad", "microsoft-excel", "photoshop", "visio"]
 PUBLIC_PRODUCTS: dict[PublicProduct, str] = {
@@ -33,9 +35,10 @@ class CloudBrief:
 
 
 def cloud_model_endpoint() -> str | None:
+    endpoint = settings.assistant_endpoint.rstrip("/")
     if (settings.deployment_mode == "demo" and settings.assistant_cloud_public_enabled and settings.assistant_api_key
-        and settings.assistant_endpoint.rstrip("/") == "https://polza.ai/api/v1"):
-        return "https://polza.ai/api/v1"
+        and endpoint in {CHAT_CLOUD_ENDPOINT, RESPONSES_CLOUD_ENDPOINT}):
+        return endpoint
     return None
 
 
@@ -51,7 +54,9 @@ def cloud_messages(brief: CloudBrief) -> list[dict[str, str]]:
             {"role": "user", "content": f"Подбери варианты для публичного продукта {product}."},
         ]
     task = {"plan": "предложи шаги миграции", "compatibility": "предложи проверки совместимости", "risks": "предложи проверку рисков"}[brief.task]
-    return [{"role": "system", "content": "Дай общие рекомендации для перехода на отечественные ОС и офис. Не предполагай названия, совместимость, сроки, числа и факт перехода. Пиши по-русски. Верни JSON по схеме: " + json.dumps(MigrationAnswer.model_json_schema(), ensure_ascii=False)},
+    return [{"role": "system", "content": "Дай общие рекомендации для перехода на отечественные ОС и офис. "
+             "Не выдумывай названия, результаты проверок, сроки и числа. Ответь по-русски в JSON "
+             'с полем "message" (строка) и необязательным полем "actions" (массив строк).'},
             {"role": "user", "content": f"Задача: {task}."}]
 
 
@@ -177,6 +182,22 @@ def decode_model_json(text: str) -> dict[str, Any]:
         raise ProviderError("provider_invalid_rag_json") from error
     return decoded
 
+def responses_text(payload: dict[str, Any]) -> str:
+    if payload.get("status") != "completed" or not isinstance(payload.get("output"), list):
+        raise ProviderError("provider_invalid_response")
+    parts: list[str] = []
+    for item in payload["output"]:
+        if not isinstance(item, dict) or item.get("type") != "message" or item.get("role") != "assistant":
+            continue
+        for part in item.get("content", []):
+            if (isinstance(part, dict) and part.get("type") == "output_text"
+                    and isinstance(part.get("text"), str)):
+                parts.append(part["text"])
+    if not parts:
+        raise ProviderError("provider_invalid_response")
+    return "".join(parts)
+
+
 def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[MigrationAnswer, dict[str, int]]:
     """One bounded request; no silent retries, fictional fallback or tool execution."""
     cloud = isinstance(request, CloudBrief)
@@ -184,16 +205,24 @@ def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[Migr
     if endpoint is None:
         raise ProviderError("model_endpoint_forbidden")
     messages = cloud_messages(request) if isinstance(request, CloudBrief) else request
-    payload = {"model": settings.assistant_model, "messages": messages,
-               "max_tokens": settings.assistant_max_output_tokens,
-               "response_format": {"type": "json_object"}, "reasoning": {"effort": "low"}}
-    if cloud:
-        payload["provider"] = {"only": ["openai"], "allow_fallbacks": False}
+    responses_api = endpoint == RESPONSES_CLOUD_ENDPOINT
+    if responses_api:
+        path = "/responses"
+        payload = {"model": settings.assistant_model, "input": messages, "store": False,
+                   "max_output_tokens": settings.assistant_max_output_tokens,
+                   "text": {"format": {"type": "json_object"}}, "reasoning": {"effort": "low"}}
+    else:
+        path = "/chat/completions"
+        payload = {"model": settings.assistant_model, "messages": messages,
+                   "max_tokens": settings.assistant_max_output_tokens,
+                   "response_format": {"type": "json_object"}, "reasoning": {"effort": "low"}}
+        if cloud:
+            payload["provider"] = {"only": ["openai"], "allow_fallbacks": False}
     proxy = (settings.assistant_cloud_proxy or None) if cloud else None
     try:
         with httpx.Client(timeout=httpx.Timeout(90 if cloud else 60, connect=10),
                           follow_redirects=False, trust_env=False, proxy=proxy) as client:
-            with client.stream("POST", endpoint + "/chat/completions",
+            with client.stream("POST", endpoint + path,
                 headers={"Authorization": "Bearer " + settings.assistant_api_key, "Accept-Encoding": "identity"},
                 json=payload) as response:
                 if response.status_code != 200:
@@ -206,7 +235,7 @@ def complete_migration(request: list[dict[str, str]] | CloudBrief) -> tuple[Migr
                     }.get(response.status_code, "provider_unavailable")
                     raise ProviderError(code)
                 payload = decode_model_json(bounded_response_body(response).decode("utf-8"))
-        content = payload["choices"][0]["message"]["content"]
+        content = responses_text(payload) if responses_api else payload["choices"][0]["message"]["content"]
         if not isinstance(content, str):
             raise ProviderError("provider_invalid_response")
         return MigrationAnswer.model_validate(decode_model_json(content)), normalize_usage(payload.get("usage"))

@@ -267,7 +267,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       <div className="composer-area">
         {error && <div role="alert" className="inline-error"><p>{error}</p>{active && <button onClick={() => open(active)} disabled={busy}>Обновить диалог</button>}</div>}
         {status?.mode === 'offline' && <p className="context-note">{status.privacy_mode && "Режим конфиденциальности включён. "}Офлайн доступны схемы, формы уточнений и команды для ОЗУ, диска и числа ядер.</p>}
-        {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации у Polza.ai</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
+        {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
         <div className="audit-attachment"><Icon name="file"/><span>{attachedAudit ? `Подключён аудит №${attachedAudit}` : 'Реестр не подключён'}</span>
           {auditSessions.length>0&&<details className="audit-picker">
             <summary>{attachedAudit?'Сменить проверку':'Выбрать проверку'}</summary>

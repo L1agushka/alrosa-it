@@ -158,7 +158,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
         body: JSON.stringify({product: publicProduct}),
       });
       const result = await response.json();
-      setPublicAnswer(response.ok ? result.message : (result.error?.message || "Polza.ai недоступна. Используйте локальный поиск."));
+      setPublicAnswer(response.ok ? result.message : (result.error?.message || "Облачный поиск недоступен. Используйте локальный поиск."));
     } catch {
       setPublicAnswer("Не удалось получить ответ. Локальный поиск доступен.");
     } finally {
@@ -395,8 +395,8 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
         >
           {canEdit && Object.keys(publicProducts).length > 0 && (
             <details>
-              <summary>Учебный поиск через Polza.ai</summary>
-              <p className="context-note">В Polza.ai уйдёт публичное название из списка. Ответ содержит подсказки для проверки.</p>
+              <summary>Учебный облачный поиск</summary>
+              <p className="context-note">Внешняя модель получит публичное название из списка. Ответ содержит подсказки для проверки.</p>
               <label>Публичный продукт{" "}
                 <select value={publicProduct} disabled={publicLoading}
                         onChange={(event) => { setPublicProduct(event.target.value); setPublicAnswer(""); }}>
@@ -406,7 +406,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
               </label>{" "}
               <button className="ghost-btn" type="button" disabled={!publicProduct || publicLoading}
                       onClick={searchPublicProduct}>
-                {publicLoading ? "Запрашиваем ответ…" : "Найти варианты через Polza.ai"}
+                {publicLoading ? "Запрашиваем ответ…" : "Найти варианты"}
               </button>
               {publicAnswer && <p role="status" className="context-note">{publicAnswer}</p>}
             </details>

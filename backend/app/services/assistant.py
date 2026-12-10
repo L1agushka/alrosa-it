@@ -101,7 +101,7 @@ class AssistantService:
 
     def public_software_lookup(self, owner_id: int, product: PublicProduct) -> str:
         if product not in self.public_products(owner_id):
-            raise AuditError("cloud_mode_disabled", "Поиск через Polza.ai недоступен", 503)
+            raise AuditError("cloud_mode_disabled", "Облачный поиск недоступен", 503)
         brief = CloudBrief(task="software", product=product)
         with self.work:
             budget = self.repository.lock_budget()
@@ -115,7 +115,7 @@ class AssistantService:
             if exc.code == "privacy_mode_enabled":
                 raise AuditError(exc.code, "Включён режим конфиденциальности. Используйте локальный поиск.", 409) from None
             logger.warning("Public software provider failed code=%s", exc.code)
-            raise AuditError("public_lookup_failed", "Polza.ai не вернула ответ. Используйте локальный поиск.", 502) from None
+            raise AuditError("public_lookup_failed", "Внешняя модель не вернула ответ. Используйте локальный поиск.", 502) from None
         return result.message
 
     def create(self, owner_id: int, admin: bool, command: ConversationCreate) -> ConversationRead:

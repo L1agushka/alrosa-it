@@ -173,7 +173,11 @@ def test_cloud_endpoint_uses_offline_mode_without_sending_sensitive_text(assista
         complete_migration([{"role": "user", "content": "private"}])
 
 
-def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeypatch):
+@pytest.mark.parametrize("endpoint,model,path", [
+    ("https://polza.ai/api/v1", "openai/gpt-6-luna", "/chat/completions"),
+    ("https://api.voidluv.com/v1", "gpt-6.1-terra", "/responses"),
+])
+def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeypatch, endpoint, model, path):
     client, chat_id, base, _ = editable
     conditions = {key: {'status': 'unknown', 'detail': ''} for key in ('target', 'software', 'workflows', 'peripherals', 'integrations')}
     conditions['integrations'] = {'status': 'verify', 'detail': 'PRIVATE-INTEGRATION'}
@@ -186,17 +190,26 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     })
     assert material.status_code == 201
     monkeypatch.setattr(settings, 'assistant_cloud_public_enabled', True)
-    monkeypatch.setattr(settings, 'assistant_endpoint', 'https://polza.ai/api/v1')
+    monkeypatch.setattr(settings, 'assistant_endpoint', endpoint)
+    monkeypatch.setattr(settings, 'assistant_model', model)
     monkeypatch.setattr(settings, 'assistant_cloud_proxy', 'socks5h://host.docker.internal:20808')
     captured = []
     rate_limited = False
     real_client = httpx.Client
 
     def capture(request):
-        assert str(request.url) == 'https://polza.ai/api/v1/chat/completions'
+        assert str(request.url) == endpoint + path
         captured.append(json.loads(request.content))
         if rate_limited:
             return httpx.Response(429)
+        if path == "/responses":
+            return httpx.Response(200, json={
+                "status": "completed", "output": [
+                    {"type": "reasoning", "summary": []},
+                    {"type": "message", "role": "assistant",
+                     "content": [{"type": "output_text", "text": json.dumps(ANSWER)}]},
+                ], "usage": {"input_tokens": 14, "output_tokens": 26, "total_tokens": 40},
+            })
         return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps(ANSWER)}}]})
 
     def client_factory(**kwargs):
@@ -208,20 +221,28 @@ def test_cloud_mode_constructs_request_from_allowlisted_values(editable, monkeyp
     monkeypatch.setattr('app.integrations.migration_provider.httpx.Client', client_factory)
     from app.integrations.migration_provider import complete_migration
     monkeypatch.setattr('app.services.assistant.complete_migration', complete_migration)
-    path = f'/api/v1/assistant/conversations/{chat_id}/turns'
-    response = client.post(path, json={'request_id': str(uuid4()), 'cloud_task': 'plan',
+    route = f'/api/v1/assistant/conversations/{chat_id}/turns'
+    response = client.post(route, json={'request_id': str(uuid4()), 'cloud_task': 'plan',
         'message': 'PRIVATE-EMPLOYEE SECRET-DEVICE secret-register.csv'})
     assert response.status_code == 200 and response.json()['status'] == 'succeeded'
     assert len(captured) == 1
-    assert captured[0]["provider"] == {"only": ["openai"], "allow_fallbacks": False}
+    assert captured[0]["model"] == model
+    if path == "/responses":
+        assert captured[0]["store"] is False
+        assert captured[0]["text"] == {"format": {"type": "json_object"}}
+        assert "provider" not in captured[0]
+        messages = captured[0]["input"]
+    else:
+        assert captured[0]["provider"] == {"only": ["openai"], "allow_fallbacks": False}
+        messages = captured[0]["messages"]
     assert captured[0]["reasoning"] == {"effort": "low"}
-    payload = str(captured[0]['messages'])
+    payload = str(messages)
     for private in ('PRIVATE-EMPLOYEE', 'SECRET-DEVICE', 'PRIVATE-INTEGRATION', 'PRIVATE-MATERIAL', 'private-policy.md', 'secret-register.csv', 'assistant_edit_test.csv', 'EDIT-1', 'test-edit-'):
         assert private not in payload
-    assert captured[0]['messages'][-1] == {'role': 'user', 'content': 'Задача: предложи шаги миграции.'}
+    assert messages[-1] == {'role': 'user', 'content': 'Задача: предложи шаги миграции.'}
     assert response.json()['response']['changes'] == []
     rate_limited = True
-    limited = client.post(path, json={'request_id': str(uuid4()), 'cloud_task': 'plan', 'message': 'Общий план'})
+    limited = client.post(route, json={'request_id': str(uuid4()), 'cloud_task': 'plan', 'message': 'Общий план'})
     assert limited.json()['error_code'] == 'provider_rate_limited'
     assert len(captured) == 2
 
