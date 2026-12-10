@@ -14,35 +14,49 @@ function parseInvitation(value) {
     return new URLSearchParams(link?.hash.slice(1)).get("invite") ?? "";
 }
 
+
 function ShowcaseEntry({ onLogin }) {
     const [pending, setPending] = useState(false);
     const [error, setError] = useState("");
 
     async function start() {
+        if (pending) return;
+
         setPending(true);
         setError("");
+
         try {
-            const response = await fetch(
-                registering ? "/api/v1/auth/register" : "/api/v1/auth/token",
-                {
-                    method: "POST",
-                    credentials: "include",
-                    headers: {
-                        "Content-Type": registering
-                            ? "application/json"
-                            : "application/x-www-form-urlencoded",
-                    },
-                    body: registering ? JSON.stringify(payload) : payload,
-                }
-            );
+            const response = await fetch("/api/v1/auth/showcase", {
+                method: "POST",
+                credentials: "include",
+            });
+
             if (response.status === 429) {
-                setError("Все гостевые места заняты. Обратитесь к команде у стенда.");
+                setError(
+                    "Все гостевые места заняты. Обратитесь к команде у стенда."
+                );
                 return;
             }
-            if (!response.ok) throw new Error();
+
+            if (!response.ok) {
+                setError(
+                    "Не удалось открыть демонстрацию. Проверьте подключение и попробуйте ещё раз."
+                );
+                return;
+            }
+
+            const data = await response.json();
+
+            if (data?.authenticated !== true) {
+                setError("Сервер не подтвердил вход в демонстрацию.");
+                return;
+            }
+
             onLogin();
         } catch {
-            setError("Не удалось открыть демонстрацию. Проверьте подключение и попробуйте ещё раз.");
+            setError(
+                "Не удалось связаться с сервером. Проверьте подключение и попробуйте ещё раз."
+            );
         } finally {
             setPending(false);
         }
@@ -53,19 +67,37 @@ function ShowcaseEntry({ onLogin }) {
             <section className="login-content" aria-labelledby="showcase-title">
                 <header className="login-heading">
                     <h1 id="showcase-title">Попробуйте Migration Desk</h1>
-                    <p>Откройте учебный реестр. Посмотрите, какие рабочие места готовы к переходу, или попросите ассистента собрать план.</p>
+                    <p>
+                        Откройте учебный реестр. Посмотрите, какие рабочие места
+                        готовы к переходу, или попросите ассистента собрать план.
+                    </p>
                 </header>
+
                 <div className="login-form" aria-busy={pending}>
-                    {error && <p className="error" role="alert">{error}</p>}
-                    <button className="primary-btn" type="button" onClick={start} disabled={pending}>
+                    {error && (
+                        <p className="error" role="alert">
+                            {error}
+                        </p>
+                    )}
+
+                    <button
+                        className="primary-btn"
+                        type="button"
+                        onClick={start}
+                        disabled={pending}
+                    >
                         {pending ? "Готовим реестр…" : "Открыть демонстрацию"}
                     </button>
-                    <small>Почта и пароль не нужны. Используйте только учебные данные.</small>
+
+                    <small>
+                        Почта и пароль не нужны. Используйте только учебные данные.
+                    </small>
                 </div>
             </section>
         </main>
     );
 }
+
 
 export default function LoginScreen({ onLogin }) {
     const [showcase, setShowcase] = useState(false);

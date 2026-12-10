@@ -1,0 +1,32 @@
+[
+  {
+    "pattern": "democad",
+    "software_name": "DemoCAD",
+    "category": "САПР",
+    "status": "blocker",
+    "alternative": "nanoCAD или КОМПАС-3D после проверки проектных файлов",
+    "note": "Учебный блокер только для группы «Демо: инженеры».",
+    "weight": 100,
+    "severity": "blocker"
+  },
+  {
+    "pattern": "unknowncad",
+    "software_name": "UnknownCAD",
+    "category": "САПР",
+    "status": "manual_check",
+    "alternative": "Определить владельца и проверить форматы файлов",
+    "note": "Неизвестная САПР требует ручной инвентаризации.",
+    "weight": 35,
+    "severity": "warning"
+  },
+  {
+    "pattern": "legacycad",
+    "software_name": "LegacyCAD",
+    "category": "САПР",
+    "status": "alternative",
+    "alternative": "КОМПАС-3D",
+    "note": "Учебное правило: требуется пилотная миграция.",
+    "weight": 30,
+    "severity": "warning"
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "pattern": "democad",
+    "software_name": "DemoCAD",
+    "category": "Учебное инженерное ПО",
+    "status": "native_ready",
+    "alternative": "Не требуется для демонстрации",
+    "note": "Исключение только для учебной группы «Демо: офис».",
+    "weight": 0,
+    "severity": "info"
+  },
+  {
+    "pattern": "unknownofficesuite",
+    "software_name": "UnknownOfficeSuite",
+    "category": "Офисное ПО",
+    "status": "manual_check",
+    "alternative": "Подобрать после проверки форматов документов",
+    "note": "Искусственно неизвестная программа для демонстрации ручной проверки.",
+    "weight": 15,
+    "severity": "warning"
+  }
+]

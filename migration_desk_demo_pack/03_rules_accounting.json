@@ -1,0 +1,22 @@
+[
+  {
+    "pattern": "demopay",
+    "software_name": "DemoPay",
+    "category": "Бухгалтерское ПО",
+    "status": "manual_check",
+    "alternative": "Проверенная веб-версия или согласованная замена",
+    "note": "Проверить обмен с банком, отчётность и электронную подпись.",
+    "weight": 40,
+    "severity": "warning"
+  },
+  {
+    "pattern": "demobankconnector",
+    "software_name": "DemoBankConnector",
+    "category": "Банковские интеграции",
+    "status": "alternative_available",
+    "alternative": "DemoBank Web",
+    "note": "Учебный пример доступного аналога; требуется проверка интеграции.",
+    "weight": 25,
+    "severity": "warning"
+  }
+]
