@@ -96,6 +96,28 @@ class InventoryChange(StrictModel):
     updates: InventoryUpdates
 
 
+class ProposedPlanStep(StrictModel):
+    title: str = Field(min_length=1, max_length=120)
+    owner: str = Field(default="", max_length=100)
+    criteria: str = Field(default="", max_length=280)
+
+
+class ProposedCondition(StrictModel):
+    field: ConditionKey
+    detail: str = Field(min_length=1, max_length=400)
+
+
+class PlanProposal(StrictModel):
+    step: ProposedPlanStep | None = None
+    condition: ProposedCondition | None = None
+
+    @model_validator(mode="after")
+    def needs_change(self):
+        if not self.step and not self.condition:
+            raise ValueError("Добавьте шаг или условие проверки")
+        return self
+
+
 class MigrationAnswer(StrictModel):
     message: str = Field(min_length=1, max_length=8000)
     questions: list[Question] = Field(default_factory=list, max_length=4)
@@ -104,6 +126,7 @@ class MigrationAnswer(StrictModel):
     actions: list[str] = Field(default_factory=list, max_length=12)
     diagram: MigrationDiagram | None = None
     changes: list[InventoryChange] = Field(default_factory=list, max_length=5)
+    plan_proposal: PlanProposal | None = None
 
 
 class ConversationCreate(StrictModel):

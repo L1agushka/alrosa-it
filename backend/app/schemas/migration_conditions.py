@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field, model_validator
 
-from .assistant import StrictModel
+from .assistant import PlanProposal, StrictModel
 
 ConditionStatus = Literal["unknown", "verify", "confirmed"]
 
@@ -59,3 +59,15 @@ class ConditionsRevision(StrictModel):
 class ConditionsHistory(StrictModel):
     audit_id: int | None
     versions: list[ConditionsRevision]
+
+
+class PlanConfirmation(StrictModel):
+    expected_revision: int = Field(ge=0)
+    expected_audit_id: int = Field(gt=0)
+
+
+class PlanReceipt(StrictModel):
+    audit_id: int
+    revision: int
+    previous_revision: int
+    proposal: PlanProposal

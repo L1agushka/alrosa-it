@@ -1,7 +1,7 @@
 """Offline dialogue and explicit, scoped hardware edit commands."""
 import re
 
-from ..schemas.assistant import DiagramNode, InventoryChange, InventorySelector, InventoryUpdates, MigrationAnswer, MigrationDiagram, Question
+from ..schemas.assistant import DiagramNode, InventoryChange, InventorySelector, InventoryUpdates, MigrationAnswer, MigrationDiagram, PlanProposal, ProposedCondition, ProposedPlanStep, Question
 
 EDIT = re.compile(
     r'(?:установи|измени)\s+(ОЗУ|диск|ядра)\s+(?:на\s+)?([0-9]{1,7})(?:\s+ГБ)?\s+'
@@ -23,7 +23,20 @@ def offline_answer(message: str, context: dict) -> MigrationAnswer:
         DiagramNode(id="preparation", stage="preparation", label="Устраните замечания и проверьте выбранные замены", state="proposed"),
         DiagramNode(id="target", stage="target", label=target_label[:160], state="proposed"),
     ])
-    match = EDIT.fullmatch(message.strip())
+    command = message.strip()
+    step = re.fullmatch(r'Добавь шаг [«"]([^"»\r\n]{1,120})[»"](?:\. Ответственный: ([^\r\n]{1,100})\. Критерий: ([^\r\n]{1,280}))?', command, re.IGNORECASE)
+    condition = re.fullmatch(r'Уточни (ПО|сценарии|периферию|интеграции|целевую среду): ([^\r\n]{1,400})', command, re.IGNORECASE)
+    if has_audit and step:
+        title, owner, criteria = step.groups()
+        return MigrationAnswer(message="Подготовил шаг плана. Проверьте его перед сохранением.", diagram=diagram,
+            plan_proposal=PlanProposal(step=ProposedPlanStep(title=title, owner=owner or "", criteria=criteria or "")))
+    if has_audit and condition:
+        fields = {"по":"software", "сценарии":"workflows", "периферию":"peripherals",
+                  "интеграции":"integrations", "целевую среду":"target"}
+        field, detail = condition.groups()
+        return MigrationAnswer(message="Подготовил условие со статусом «Нужно проверить».", diagram=diagram,
+            plan_proposal=PlanProposal(condition=ProposedCondition(field=fields[field.casefold()], detail=detail)))
+    match = EDIT.fullmatch(command)
     if match and has_audit:
         field, value, scope, name = match.groups()
         columns = {"озу": "ram_gb", "диск": "disk_gb", "ядра": "cpu_cores"}

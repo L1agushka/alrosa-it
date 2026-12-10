@@ -508,3 +508,40 @@ def test_account_privacy_blocks_all_models_and_preserves_offline_assistant(assis
         assert second.put("/api/v1/assistant/privacy", json={"enabled": False}).json() == {"enabled": False}
         assert second.get("/api/v1/assistant/status").json()["cloud_available"] is True
     assert client.get("/api/v1/assistant/status").json()["privacy_mode"] is True
+
+
+def test_map_uses_saved_audit_and_preview_does_not_write_rules(editable):
+    client, chat_id, audit_id, turn_id = editable
+    prefix = f"/api/v1/assistant/conversations/{chat_id}/diagram/{turn_id}"
+    evidence = client.get(prefix + "/evidence", params={"status": "upgrade_required"}).json()
+    assert evidence["audit_id"] == audit_id
+    assert evidence["count"] == 2
+    department = evidence["workstations"][0]["department"]
+    assert "user_fullname" not in evidence["workstations"][0]
+    result = client.get(prefix + "/rule-impact", params={"department": department, "software": "Unknown"})
+    assert result.status_code == 200, result.text
+    assert result.json()["before"] == {"upgrade_required": 2}
+    assert result.json()["after"] == {"ready": 2}
+    assert client.get(prefix + "/evidence", params={"status": "upgrade_required"}).json()["count"] == 2
+
+
+def test_plan_proposal_receipt_and_old_revision_check(editable):
+    client, chat_id, audit_id, _ = editable
+    plan = f"/api/v1/assistant/conversations/{chat_id}"
+    step = send(client, chat_id, 'Добавь шаг «Проверить DemoCAD». Ответственный: Инженер. Критерий: Запуск проекта').json()
+    condition = send(client, chat_id, 'Уточни периферию: проверить печать на целевой ОС').json()
+    step_path = f"{plan}/plan-proposals/{step['id']}"
+    condition_path = f"{plan}/plan-proposals/{condition['id']}"
+    assert client.get(step_path).json()["revision"] == 0
+    assert client.get(plan + "/conditions").json()["versions"] == []
+    command = {"expected_revision": 0, "expected_audit_id": audit_id}
+    saved = client.post(step_path, json=command)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["receipt"]["revision"] == 1
+    assert client.post(step_path, json=command).json() == saved.json()
+    assert client.post(condition_path, json=command).status_code == 409
+    command["expected_revision"] = 1
+    assert client.post(condition_path, json=command).status_code == 200
+    latest = client.get(plan + "/conditions").json()["versions"][0]["conditions"]
+    assert latest["steps"][0]["owner"] == "Инженер"
+    assert latest["peripherals"] == {"status": "verify", "detail": "проверить печать на целевой ОС"}

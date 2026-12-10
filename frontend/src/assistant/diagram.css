@@ -12,3 +12,21 @@
 .diagram-viewer:fullscreen>svg { height:calc(100svh - 140px)!important; }
 .diagram-column:has(.diagram-viewer) .diagram-viewer>svg { height:auto; }
 .diagram-toolbar button,.diagram-toolbar select { min-height:44px; }
+
+.migration-map-node { cursor: pointer; }
+.migration-map-node:hover rect, .migration-map-node:focus-visible rect, .migration-map-node[aria-pressed="true"] rect { stroke: var(--ice); stroke-width: 4; }
+.map-lane-picker { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.map-lane-picker > button { min-height: 40px; }
+.map-lane-picker > button[aria-pressed="true"] { border-color: var(--ice); color: var(--ice); }
+.map-evidence, .plan-proposal { min-width: 0; border: 1px solid var(--line); padding: 16px; overflow-wrap: anywhere; }
+.map-lane-details { flex: 1 0 100%; min-width: 0; }
+.map-evidence h3, .plan-proposal h3 { margin: 0 0 8px; }
+.map-evidence label { display: grid; gap: 4px; margin-block: 12px; }
+.map-evidence select { min-width: 0; width: 100%; }
+.map-stations { list-style: none; padding-left: 0; }
+.map-stations > li { padding-block: 8px; border-top: 1px solid var(--line); }
+.map-stations summary { cursor: pointer; }
+.map-stations button { margin: 8px 8px 0 0; }
+.plan-proposal dl { display: grid; gap: 4px; }
+.plan-proposal dt { color: var(--muted); }
+.plan-proposal dd { margin: 0 0 6px; }

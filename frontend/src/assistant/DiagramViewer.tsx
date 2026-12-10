@@ -1,6 +1,6 @@
 // Adapted from sinoniks-assistant b879241, workspace/DiagramViewer.tsx.
 const projectSourceError = (_failure: unknown): string | null => null;
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ApiError, isRecord, type AuthClient } from './client';
 import './diagram.css';
 
@@ -46,9 +46,11 @@ function parse(value: unknown): Scene {
   return value as unknown as Scene;
 }
 
-export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady }: {
-  auth: AuthClient; chatId: string; revisionId: string; onExpired: () => void; onReady?: () => void;
+export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady, renderEvidence }: {
+  auth: AuthClient; chatId: string; revisionId: string; onExpired: () => void; onReady?: () => void; renderEvidence?: (status: string) => ReactNode;
 }) {
+  const [lane, setLane] = useState<string | null>(null);
+  const laneDetails = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -95,6 +97,9 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady }: 
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [scene]);
   const page = scene?.pages[index];
+  useEffect(() => {
+    if (lane && page?.id === 'migration-map') laneDetails.current?.scrollIntoView({block:'nearest'});
+  }, [lane, page?.id]);
   function printDrawing(): void {
     if (!page || !drawing.current) return;
     const paper = window.open('', '_blank');
@@ -122,8 +127,21 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady }: 
   }
   function fit(): void { setZoom(1); setPan({ x: 0, y: 0 }); }
   function scale(factor: number): void { setZoom(old => Math.max(1, Math.min(8, old * factor))); }
+  const labels: Record<string, string> = {ready: 'Соответствуют правилам', upgrade_required: 'Требуют подготовки', blocked: 'С ограничениями'};
   function box(item: Box) {
-    return <g key={item.id} data-node-id={item.id}><title>{item.text}</title>
+    const isMap = page?.id === 'migration-map' && Boolean(renderEvidence);
+    const status = item.id.replace(/^node:(action:)?/, '');
+    const action = isMap && item.id.startsWith('node:') && Object.hasOwn(labels, status);
+    return <g key={item.id} data-node-id={item.id}
+      role={action ? 'button' : undefined} tabIndex={action ? 0 : undefined}
+      aria-label={action ? labels[status] : undefined} aria-pressed={action ? lane === status : undefined}
+      className={action ? 'migration-map-node' : undefined}
+      pointerEvents={isMap && item.kind === 'detail' ? 'none' : undefined}
+      onPointerDown={action ? e => e.stopPropagation() : undefined}
+      onClick={action ? () => setLane(status) : undefined}
+      onKeyDown={action ? e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setLane(status); }
+      } : undefined}><title>{item.text}</title>
       <rect x={item.x} y={item.y} width={item.width} height={item.height} rx={item.radius ?? 10}
         fill={item.fill} stroke={item.stroke} strokeWidth={2} strokeDasharray={item.dashed ? '8 6' : undefined} />
       {item.image && <image x={item.x} y={item.y} width={item.width} height={item.height} href={`data:image/svg+xml;base64,${item.image}`} />}
@@ -153,7 +171,7 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady }: 
       <label>Вид <select aria-label="Вид схемы" value={index} onChange={event => { setIndex(Number(event.target.value)); fit(); }}>
         {scene.pages.map((item, n) => <option key={item.id} value={n}>{item.title}</option>)}
       </select></label></div>
-    <svg ref={drawing} role="img" aria-label={`Схема миграции · ${page.title}`} tabIndex={0}
+    <svg ref={drawing} role={page.id === "migration-map" && renderEvidence ? "group" : "img"} aria-label={`Схема миграции · ${page.title}`} tabIndex={0}
       viewBox={`${view.x} ${view.y} ${width} ${height}`} style={{ background: scene.background, height: 'auto', aspectRatio: `${page.width} / ${page.height}` }}
       onKeyDown={event => { const keys: Record<string, number[]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
         if (keys[event.key]) { event.preventDefault(); const [x, y] = keys[event.key]; setPan(old => ({ x: old.x + x * width / 10, y: old.y + y * height / 10 })); } }}
@@ -168,6 +186,11 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady }: 
       {page.edges.map(edge => <polyline key={edge.id} data-edge-id={edge.id} points={edge.points.map(p => p.join(',')).join(' ')} fill="none" stroke={edge.color} strokeWidth={2} strokeDasharray={edge.dashed ? '5 5' : undefined} markerStart={marker(edge, true)} markerEnd={marker(edge, false)}><title>{edge.rule_id}</title></polyline>)}
       {page.boxes.filter(item => !['zone', 'appliance'].includes(item.kind)).sort((a, b) => Number(a.kind === 'detail') - Number(b.kind === 'detail')).map(box)}
     </svg><p className="diagram-hint">Потяните схему для перемещения. Масштаб указан относительно полного вида. Текст элементов доступен при наведении.</p>
+    {page.id === 'migration-map' && renderEvidence && <div className="map-lane-picker" role="group" aria-label="Рабочие места по веткам">
+      {Object.entries(labels).map(([status, label]) => <button key={status} type="button" className="ghost-btn"
+        aria-pressed={lane === status} onClick={() => setLane(lane === status ? null : status)}>{label}</button>)}
+      {lane && <div className="map-lane-details" ref={laneDetails}>{renderEvidence(lane)}</div>}
+    </div>}
     {scene.rule_rows && scene.rule_rows.length > 0 && <div className="diagram-rule-table" role="region" aria-label="Правила сохранённой схемы" tabIndex={0}><table>
       <thead><tr><th>№</th><th>Отправители → получатель</th><th>Режим</th><th>Протокол / порт</th><th>Назначение и условия</th></tr></thead>
       <tbody>{scene.rule_rows.map((row, n) => {

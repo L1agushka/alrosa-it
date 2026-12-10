@@ -5,9 +5,10 @@ from decimal import Decimal
 from uuid import uuid4
 from sqlalchemy import select, func
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from ..domain.errors import AuditError
 from ..models import AuditSession, Workstation, Assessment, AssessmentBlocker, OperatingSystem, User
+from ..models.enums import AssessmentStatus
 from ..models.assistant import Conversation, AssistantTurn, AssistantBudget, ConditionRevision, AssistantMaterial
 from ..schemas.migration_conditions import Conditions, ConditionsRevision
 from ..schemas.assistant import ConversationRead, TurnRead
@@ -119,6 +120,32 @@ class AssistantRepository:
                 "obstacles": [{"reason": message, "workstations": count} for message, count in obstacles],
                 "notice": "Сохранённая проверка. Рабочие сценарии и полноту совместимости нужно подтвердить."}
 
+    def map_evidence(self, audit_id: int, status: str, department: str | None, reason: str | None) -> dict:
+        scope = [Workstation.audit_session_id == audit_id, Assessment.status == AssessmentStatus(status)]
+        departments = self.db.execute(select(Workstation.department, func.count(Workstation.id))
+            .join(Assessment, Assessment.workstation_id == Workstation.id)
+            .where(*scope).group_by(Workstation.department).order_by(Workstation.department)).all()
+        if department:
+            scope.append(Workstation.department == department)
+        reasons = self.db.execute(select(AssessmentBlocker.message, func.count(func.distinct(Workstation.id)))
+            .join(Assessment, Assessment.id == AssessmentBlocker.assessment_id)
+            .join(Workstation, Workstation.id == Assessment.workstation_id).where(*scope)
+            .group_by(AssessmentBlocker.message)
+            .order_by(func.count(func.distinct(Workstation.id)).desc(), AssessmentBlocker.message).limit(6)).all()
+        if reason:
+            scope.append(Assessment.blockers.any(AssessmentBlocker.message == reason))
+        count = self.db.scalar(select(func.count(Workstation.id)).join(Assessment).where(*scope))
+        rows = self.db.scalars(select(Workstation).join(Assessment).where(*scope)
+            .options(selectinload(Workstation.assessment).selectinload(Assessment.blockers))
+            .order_by(Workstation.workstation_ext_id, Workstation.id).limit(25)).all()
+        audit = self.db.get(AuditSession, audit_id)
+        return {"count": count, "source_audit_id": audit.source_audit_id, "department": department or "", "reason": reason or "",
+                "departments": [{"name": name, "count": total} for name, total in departments if name],
+                "reasons": [{"message": message, "count": total} for message, total in reasons],
+                "workstations": [{"id": row.workstation_ext_id, "department": row.department,
+                    "hardware": row.assessment.hardware_issues or [],
+                    "software": [blocker.message for blocker in row.assessment.blockers]} for row in rows]}
+
     def create(self, owner_id: int, title: str, audit_id: int | None) -> ConversationRead:
         row = Conversation(id=str(uuid4()), owner_id=owner_id, title=title, audit_session_id=audit_id)
         self.db.add(row)
@@ -169,6 +196,9 @@ class AssistantRepository:
         result = TurnRead.model_validate(row)
         return result, True
 
+
+    def stored_audit(self, audit_id: int) -> AuditSession:
+        return self.db.get(AuditSession, audit_id)
 
     def inventory(self, audit_id: int) -> tuple[InventoryItem, ...]:
         return tuple(InventoryItem(row.workstation_ext_id, row.department or "Общий", row.ram_gb,

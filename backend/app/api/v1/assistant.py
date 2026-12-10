@@ -1,7 +1,7 @@
 """Authenticated transport for private migration conversations."""
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends, File, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict, StrictBool
 from ...integrations.migration_provider import PublicProduct
@@ -10,7 +10,7 @@ from ...dependencies.auth import require_viewer, require_analyst
 from ...models import User
 from ...repositories.assistant import AssistantUnitOfWork
 from ...schemas.assistant import ConversationCreate, ConversationRead, MaterialRead, TurnAuditSource, TurnCreate, TurnRead, ApplyChanges
-from ...schemas.migration_conditions import ConditionsCommand, ConditionsHistory, ConditionsRevision
+from ...schemas.migration_conditions import ConditionsCommand, ConditionsHistory, ConditionsRevision, PlanConfirmation
 from ...services.assistant import AssistantService
 from ...services.materials import MAX_MATERIAL_BYTES
 
@@ -128,3 +128,27 @@ def preview(id_: UUID, turn_id: UUID, app: Service, current: Viewer):
 @router.post("/conversations/{id_}/changes/{turn_id}")
 def apply_changes(id_: UUID, turn_id: UUID, command: ApplyChanges, app: Service, current: Analyst):
     return app.apply(str(id_), str(turn_id), current.id, current.role.value == "admin", command.expected_base_audit_id)
+
+
+@router.get("/conversations/{id_}/plan-proposals/{turn_id}")
+def plan_proposal(id_: UUID, turn_id: UUID, app: Service, current: Viewer):
+    return app.plan_proposal(str(id_), str(turn_id), current.id)
+
+
+@router.post("/conversations/{id_}/plan-proposals/{turn_id}")
+def confirm_plan_proposal(id_: UUID, turn_id: UUID, command: PlanConfirmation, app: Service, current: Analyst):
+    return app.plan_proposal(str(id_), str(turn_id), current.id, command)
+
+
+@router.get("/conversations/{id_}/diagram/{turn_id}/evidence")
+def map_evidence(id_: UUID, turn_id: UUID, app: Service, current: Viewer,
+                 status: Literal["ready", "upgrade_required", "blocked"],
+                 department: Annotated[str | None, Query(max_length=255)] = None, reason: Annotated[str | None, Query(max_length=500)] = None):
+    return app.map_evidence(str(id_), str(turn_id), current.id, current.role.value == "admin", status, department, reason)
+
+
+@router.get("/conversations/{id_}/diagram/{turn_id}/rule-impact")
+def rule_impact(id_: UUID, turn_id: UUID, app: Service, current: Analyst,
+                department: Annotated[str, Query(min_length=1, max_length=255)],
+                software: Annotated[str, Query(min_length=1, max_length=255)]):
+    return app.rule_impact(str(id_), str(turn_id), current.id, current.role.value == "admin", department, software)

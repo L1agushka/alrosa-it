@@ -10,6 +10,8 @@ import MaterialsPanel from './MaterialsPanel';
 import { registerFileDrop } from './file-drop.mjs';
 import { request, diagramAuth } from './client';
 import { randomId } from './requestId';
+import MapEvidence from './MapEvidence';
+import PlanProposal from './PlanProposal';
 import { DiagramViewer } from './DiagramViewer';
 import { draftKey, readDraft, saveDraft as writeDraft, removeDraft } from './clarificationDraft';
 
@@ -69,6 +71,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const [draftAuditId, setDraftAuditId] = useState(null);
   const [auditToAttach, setAuditToAttach] = useState('');
   const [attaching, setAttaching] = useState(false);
+  const [planRefresh, setPlanRefresh] = useState(0);
   const [context, setContext] = useState(null);
   const [register, setRegister] = useState({audit_id:null,rows:[]});
   const [sideView, setSideView] = useState('inventory');
@@ -248,6 +251,8 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
             {turn.response.unknowns.length > 0 && <details className="unknown-details"><summary>Что ещё нужно выяснить · {turn.response.unknowns.length}</summary><ul>{turn.response.unknowns.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
             {turn.response.changes?.length > 0 && <ChangeProposal chatId={active} turn={turn} canEdit={canEdit} onApplied={applied}/>}
             {turn.response.questions.length > 0 && latestAnswer?.id === turn.id && <section className="clarification-entry" aria-labelledby={`questions-${turn.id}`}><h3 id={`questions-${turn.id}`}>Уточним условия перехода</h3><Questions key={turn.id} questions={turn.response.questions} owner={owner} chat={active} revision={turn.id} onSend={(text,form)=>send(text,null,null,form)} busy={busy}/></section>}
+            {turn.response.plan_proposal && <PlanProposal chatId={active} turnId={turn.id} canEdit={canEdit}
+              onSaved={() => { setPlanRefresh(n => n + 1); setSideView('plan'); setPlanView('steps'); }}/>}
             {turn.condition_suggestions && turn.base_audit_id===attachedAudit && <button className="ghost-btn" type="button" onClick={()=>{setTransferTurn(turn);setSideView('plan');setPlanView('steps');setMobileView('diagram');}}>Перенести уточнения в план</button>}
           </article>}
           {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt)} disabled={busy}>Повторить запрос</button></div>}
@@ -285,13 +290,21 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
     {hasSide && <aside className="diagram-column" aria-label="Реестр и схема перехода">
       <div className="result-tabs"><button aria-pressed={sideView === 'plan'} disabled={!active} onClick={() => setSideView('plan')}>План</button><button aria-pressed={sideView === 'inventory'} onClick={() => setSideView('inventory')}>Реестр · {register.rows.length}</button><button aria-pressed={sideView === 'materials'} disabled={!active} onClick={() => setSideView('materials')}>Материалы</button></div>
       {active && sideView === 'plan' && <div className="plan-view-switch" role="group" aria-label="Режим просмотра плана"><button className="ghost-btn" aria-pressed={planView==='steps'} onClick={()=>setPlanView('steps')}>Шаги и условия</button><button className="ghost-btn" aria-pressed={planView==='map'} disabled={!selectedRevision} onClick={()=>setPlanView('map')}>Схема и цифры</button></div>}
-      {active && <div hidden={sideView !== 'plan' || planView !== 'steps'}><ConditionsPanel key={`${active}:${attachedAudit ?? ''}`} owner={owner} chatId={active} auditId={attachedAudit} suggestedSteps={selectedRevision?.response.actions || []} suggestions={transfer} onDismissSuggestions={()=>setTransferTurn(null)}/></div>}
+      {active && <div hidden={sideView !== 'plan' || planView !== 'steps'}><ConditionsPanel key={`${active}:${attachedAudit ?? ''}:${planRefresh}`} owner={owner} chatId={active} auditId={attachedAudit} suggestedSteps={selectedRevision?.response.actions || []} suggestions={transfer} onDismissSuggestions={()=>setTransferTurn(null)}/></div>}
       {active && sideView==='materials' && <MaterialsPanel key={active} chatId={active} busy={busy} onSearch={query=>{setMobileView('dialogue');void send(`По материалам: ${query}`);}}/>}
       {sideView === 'inventory' && <InventoryPanel key={register.audit_id || 'empty'} rows={register.rows} auditId={register.audit_id} canEdit={canEdit} canMove={Boolean(active && register.audit_id && !busy)} onMove={move=>{setMobileView('dialogue');return send('Предпросмотр изменения подразделения',null,move);}} onPrompt={text => {setDraft(text);setMobileView('dialogue');composer.current?.focus();}}/>}
       {sideView === 'plan' && planView==='map' && selectedRevision && <>
-        <div className="diagram-heading"><div><h2>Карта миграции</h2><p>Карта и диаграммы основаны на сохранённой проверке.</p></div><button className="ghost-btn" onClick={download}>Карта в draw.io</button></div>
+        <div className="diagram-heading"><div><h2>Карта миграции</h2><p>Выберите ветку карты, чтобы открыть рабочие места и причины.</p></div><button className="ghost-btn" onClick={download}>Карта в draw.io</button></div>
         <label className="revision-select">Версия схемы<select value={selectedRevision.id} onChange={e => setRevision(e.target.value)}>{diagrams.map((turn, index) => <option key={turn.id} value={turn.id}>Версия {index + 1} · {turn.response.diagram.title}</option>)}</select></label>
-        <DiagramViewer auth={diagramAuth} chatId={active} revisionId={selectedRevision.id} onExpired={() => location.reload()}/>
+        <DiagramViewer key={selectedRevision.id} auth={diagramAuth} chatId={active} revisionId={selectedRevision.id} onExpired={() => location.reload()}
+          renderEvidence={selectedRevision.base_audit_id ? status => <MapEvidence key={status} chatId={active} turnId={selectedRevision.id} status={status}
+            activeAudit={selectedRevision.base_audit_id === attachedAudit} canEdit={canEdit && !busy}
+            onDraft={async message => {
+              if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+              setDraft(message);
+              setMobileView('dialogue');
+              requestAnimationFrame(() => composer.current?.focus());
+            }} /> : undefined}/>
       </>}
     </aside>}
   </div>;

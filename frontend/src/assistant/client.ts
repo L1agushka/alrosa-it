@@ -22,6 +22,6 @@ export async function request<T = unknown>(path: string, options: RequestInit = 
   const response = await apiFetch('/api/v1/assistant' + path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new ApiError(response.status, data.error?.code || 'request_failed',
-    typeof data.detail === 'string' ? data.detail : 'Проверьте запрос и попробуйте ещё раз');
+    typeof data.detail === 'string' ? data.detail : data.error?.message || 'Проверьте запрос и попробуйте ещё раз');
   return data;
 }

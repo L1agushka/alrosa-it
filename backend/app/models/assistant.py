@@ -31,6 +31,7 @@ class AssistantTurn(Base):
     applied_audit_id = Column(Integer, ForeignKey("audit_sessions.id"), nullable=True)
     material_sources = Column(JSON, nullable=True)
     condition_suggestions = Column(JSON, nullable=True)
+    plan_receipt = Column(JSON, nullable=True)
 
 
 class AssistantBudget(Base):
