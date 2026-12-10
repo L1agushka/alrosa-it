@@ -8,6 +8,7 @@ from typing import List
 
 import pandas as pd
 
+MAX_COLUMNS = 32
 
 REQUIRED_COLUMNS: List[str] = [
     "workstation_id",
@@ -72,6 +73,11 @@ def parse_audit_file(file_bytes: bytes, filename: str) -> pd.DataFrame:
 
     if not isinstance(df.index, pd.RangeIndex):
         raise ParserError("Число полей в строке CSV не совпадает с заголовком. Проверьте разделители и кавычки.")
+
+    if len(df.columns) > MAX_COLUMNS:
+        raise ParserError(
+            f"Слишком много столбцов: разрешено не более {MAX_COLUMNS}"
+        )
 
     missing = [col for col in REQUIRED_COLUMNS if col not in df.columns]
     if missing:
