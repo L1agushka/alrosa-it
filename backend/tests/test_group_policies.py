@@ -2,6 +2,7 @@
 import uuid
 import pytest
 from fastapi.testclient import TestClient
+from conftest import browser_client, sign_in
 from app.main import app
 from app.core.database import SessionLocal
 from app.models import GroupPolicy, AuditSession
@@ -268,10 +269,9 @@ def test_viewer_can_read_but_cannot_change_policies(groups):
         db.commit()
         user_id = user.id
     try:
-        with TestClient(app) as viewer:
-            login = viewer.post("/api/v1/auth/token", data={"username":email, "password":"test-password"})
+        with browser_client() as viewer:
+            login = sign_in(viewer, email, "test-password")
             assert login.status_code == 200
-            viewer.headers["Authorization"] = "Bearer " + login.json()["access_token"]
             assert viewer.get("/api/v1/criteria/groups").status_code == 200
             assert viewer.put("/api/v1/criteria/groups/" + groups[0], json=PolicySettings().model_dump()).status_code == 403
             assert add_rule(viewer, groups[0]).status_code == 403

@@ -22,37 +22,26 @@ def setup_test_database():
     yield
 
 
-@pytest.fixture
-def client():
+def browser_client(**kwargs):
     from fastapi.testclient import TestClient
     from app.main import app
 
-    # Берём первый разрешённый Origin из конфигурации.
-    allowed_origin = settings.cors_origins[0].rstrip("/")
+    origin = settings.cors_origins[0].rstrip("/")
+    return TestClient(app, base_url=origin, headers={"Origin": origin}, **kwargs)
 
-    with TestClient(
-        app,
-        base_url=allowed_origin,
-        headers={"Origin": allowed_origin},
-    ) as session:
 
-        response = session.post(
-            "/api/v1/auth/token",
-            data={
-                "username": "admin@alrosa.ru",
-                "password": "admin123",
-            },
-        )
+def sign_in(session, email, password):
+    response = session.post("/api/v1/auth/token", data={"username": email, "password": password})
+    if response.is_success:
+        assert session.cookies.get("access_token")
+        assert session.cookies.get("refresh_token")
+        session.headers["X-CSRF-Token"] = session.cookies["csrf_token"]
+    return response
 
+
+@pytest.fixture
+def client():
+    with browser_client() as session:
+        response = sign_in(session, "admin@alrosa.ru", "admin123")
         assert response.status_code == 200, response.text
-
-        assert session.cookies.get("access_token") is not None
-        assert session.cookies.get("refresh_token") is not None
-
-        # CSRF-токен должен передаваться отдельно от cookie.
-        csrf_token = session.cookies.get("csrf_token")
-        assert csrf_token is not None, "Сервер не установил csrf_token"
-
-        session.headers["X-CSRF-Token"] = csrf_token
-
         yield session

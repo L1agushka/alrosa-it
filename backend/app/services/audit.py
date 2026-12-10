@@ -32,10 +32,7 @@ class ImportAudit:
 def parse_inventory(command: ImportAudit) -> tuple[InventoryItem, ...]:
     if len(command.contents) > MAX_FILE_BYTES:
         raise AuditError("file_too_large", "Лимит файла аудита: 10 МиБ", 413)
-    if not command.filename or len(command.filename) > 255:
-        raise AuditError(
-            "invalid_filename", "Имя файла должно содержать 1–255 символов"
-        )
+    validate_upload_filename(command.filename)
     try:
         frame = parse_audit_file(command.contents, command.filename)
     except ParserError as exc:
@@ -73,19 +70,19 @@ def parse_inventory(command: ImportAudit) -> tuple[InventoryItem, ...]:
 
 def validate_upload_filename(filename: str) -> None:
     if not filename:
-        raise AuditError("Не указано имя файла")
+        raise AuditError("invalid_filename", "Не указано имя файла")
 
     if len(filename) > 255:
-        raise AuditError("Слишком длинное имя файла")
+        raise AuditError("invalid_filename", "Слишком длинное имя файла")
 
     if filename in {".", ".."}:
-        raise AuditError("Недопустимое имя файла")
+        raise AuditError("invalid_filename", "Недопустимое имя файла")
 
     if "/" in filename or "\\" in filename:
-        raise AuditError("Путь к файлу недопустим")
+        raise AuditError("invalid_filename", "Путь к файлу недопустим")
 
     if any(ord(char) < 32 or ord(char) == 127 for char in filename):
-        raise AuditError("Имя файла содержит недопустимые символы")
+        raise AuditError("invalid_filename", "Имя файла содержит недопустимые символы")
 
 def upload_projection(result: Evaluation) -> WorkstationUploadResult:
     item = result.item
@@ -131,7 +128,6 @@ class AuditService:
             self.uow.audits.revoke(audit_id, user_id, actor_id)
 
     def import_audit(self, command: ImportAudit) -> AuditUploadResponse:
-        validate_upload_filename(command.filename)
         items = parse_inventory(command)
         with self.uow:
             return self.stage_import(command, items)

@@ -1,8 +1,6 @@
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
-
-from app.main import app
+from conftest import browser_client, sign_in
 
 
 CSV = "workstation_id,department,ram_gb,cpu_cores,disk_gb,installed_software\nSHARE-01,Office,8,4,120,LibreOffice\n"
@@ -15,10 +13,9 @@ def create_member(admin, role):
         "email": email, "full_name": "Тест совместного доступа", "role": role, "password": PASSWORD,
     })
     assert response.status_code == 201
-    public = TestClient(app)
-    login = public.post("/api/v1/auth/token", data={"username": email, "password": PASSWORD})
+    public = browser_client()
+    login = sign_in(public, email, PASSWORD)
     assert login.status_code == 200
-    public.headers["Authorization"] = "Bearer " + login.json()["access_token"]
     return public, email, response.json()["id"]
 
 

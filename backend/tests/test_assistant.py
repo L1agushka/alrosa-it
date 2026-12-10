@@ -5,7 +5,7 @@ from xml.etree.ElementTree import fromstring
 import httpx
 import json
 import pytest
-from fastapi.testclient import TestClient
+from conftest import browser_client, sign_in
 from pydantic import ValidationError
 from sqlalchemy import select
 from app.core.config import settings
@@ -13,7 +13,6 @@ from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.models import User, UserRole
 from app.models.assistant import Conversation, AssistantBudget
-from app.main import app
 from app.schemas.assistant import MigrationAnswer, MigrationDiagram
 from app.integrations.migration_provider import ProviderError, decode_model_json, bounded_response_body
 from app.services.migration_diagram import build_scene, export_drawio
@@ -261,9 +260,8 @@ def test_conversations_and_diagrams_are_private_even_from_other_admin(assistant)
                     hashed_password=hash_password("test-secret"), is_active=True)
         db.add(user); db.flush(); user_id, email = user.id, user.email
     try:
-        with TestClient(app) as other:
-            token = other.post('/api/v1/auth/token',data={"username":email,"password":"test-secret"}).json()['access_token']
-            other.headers['Authorization'] = 'Bearer '+token
+        with browser_client() as other:
+            assert sign_in(other, email, "test-secret").status_code == 200
             assert other.get(f'/api/v1/assistant/conversations/{id_}').status_code == 404
             assert other.get(f'/api/v1/assistant/conversations/{id_}/conditions').status_code == 404
             assert other.get(f'/api/v1/assistant/conversations/{id_}/materials').status_code == 404
@@ -414,7 +412,8 @@ def test_apply_failure_rolls_back_new_audit(editable,monkeypatch):
     from app.repositories.assistant import AssistantRepository
     def fail(*args): raise RuntimeError('simulated binding failure')
     monkeypatch.setattr(AssistantRepository,'bind_applied',fail)
-    with TestClient(app,raise_server_exceptions=False) as http:
+    with browser_client(raise_server_exceptions=False) as http:
+        http.cookies.update(client.cookies)
         response=http.post(f'/api/v1/assistant/conversations/{id_}/changes/{turn}',
             headers=dict(client.headers),json={'expected_base_audit_id':base})
     assert response.status_code == 500
@@ -455,9 +454,8 @@ def test_other_viewer_cannot_read_registry_or_derived_statistics(editable):
         db.flush()
         user_id = user.id
     try:
-        with TestClient(app) as other:
-            token = other.post('/api/v1/auth/token', data={'username': email, 'password': 'test-secret'}).json()['access_token']
-            other.headers['Authorization'] = 'Bearer ' + token
+        with browser_client() as other:
+            assert sign_in(other, email, 'test-secret').status_code == 200
             for path in (f'/audit/history/{audit_id}', f'/stats/summary?session_id={audit_id}'):
                 response = other.get('/api/v1' + path)
                 assert response.status_code == 404
@@ -592,9 +590,8 @@ def test_account_privacy_blocks_all_models_and_preserves_offline_assistant(assis
         db.add(other)
         db.flush()
         other_email = other.email
-    with TestClient(app) as second:
-        login = second.post("/api/v1/auth/token", data={"username": other_email, "password": "test-secret"})
-        second.headers["Authorization"] = "Bearer " + login.json()["access_token"]
+    with browser_client() as second:
+        assert sign_in(second, other_email, "test-secret").status_code == 200
         assert second.get("/api/v1/assistant/status").json()["privacy_mode"] is True
         assert second.put("/api/v1/assistant/privacy", json={"enabled": False}).json() == {"enabled": False}
         assert second.get("/api/v1/assistant/status").json()["cloud_available"] is True

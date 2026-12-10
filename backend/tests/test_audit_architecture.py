@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from conftest import browser_client
 from sqlalchemy import event, select, func
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 
@@ -203,7 +204,7 @@ def test_serialized_history_has_no_lazy_loads(import_case):
     assert report.model_dump(mode="json")["workstations"][0]["assessment"]["wave"] == 2
 
 
-def test_safe_error_contract_and_auth_headers(client, monkeypatch):
+def test_safe_error_contract_and_unauthenticated_request(client, monkeypatch):
     bad = client.post("/api/v1/audit/upload", files={"file": ("bad.txt", b"bad")})
     assert bad.status_code == 400
     assert bad.json()["error"]["code"] == "invalid_inventory"
@@ -214,16 +215,15 @@ def test_safe_error_contract_and_auth_headers(client, monkeypatch):
         and missing.json()["error"]["code"] == "audit_not_found"
     )
     anonymous = TestClient(app).get("/api/v1/audit/history")
-    assert (
-        anonymous.status_code == 401
-        and anonymous.headers["WWW-Authenticate"] == "Bearer"
-    )
+    assert anonymous.status_code == 401
+    assert anonymous.json()["detail"] == "Не удалось проверить токен"
 
     def fail(*args, **kwargs):
         raise RuntimeError("private password=do-not-expose")
 
     monkeypatch.setattr(AuditRepository, "history", fail)
-    with TestClient(app, raise_server_exceptions=False) as http:
+    with browser_client(raise_server_exceptions=False) as http:
+        http.cookies.update(client.cookies)
         failed = http.get("/api/v1/audit/history", headers=dict(client.headers))
     assert failed.status_code == 500
     assert "do-not-expose" not in failed.text
