@@ -334,12 +334,15 @@ def test_registry_model_reads_scoped_rows_and_returns_checked_proposal(editable,
     assert material.status_code < 300, material.text
     calls = []
 
-    def complete(messages, endpoint, *, timeout):
+    def complete(messages, endpoint, *, timeout, registry_tools=False):
         calls.append(list(messages))
         assert endpoint == "https://api.voidluv.com/v1"
+        assert registry_tools
         if len(calls) == 1:
             assert '"ref":"source_1"' in str(messages)
             assert "user_fullname" not in messages[1]["content"]
+            prepared = json.loads(messages[1]["content"].split(": ", 1)[1])["requested_rows"]
+            assert [row["workstation_id"] for row in prepared["rows"]] == ["EDIT-1"]
             return {"read_rows": {"workstation_ids": ["EDIT-1"], "software": "unknown", "ram_below_gb": 16}}, {}
         result = json.loads(messages[-1]["content"].split(": ", 1)[1])
         assert result["matched"] == 1 and result["next_offset"] is None
@@ -378,6 +381,24 @@ def test_registry_reply_rejects_unknown_source_and_personal_field():
     reject({"answer": {"message": "Итог"}, "citations": ["source_99"]}, "provider_unauthorized_citation")
     reject({"answer": {"message": "Итог", "changes": [{"reason": "Правка", "selector": {"workstation_ids": ["EDIT-1"]},
             "updates": {"user_fullname": "Тест"}}]}}, "registry_model_personal_field")
+
+
+def test_registry_read_discards_premature_answer():
+    from app.integrations.migration_provider import decode_registry_reply
+
+    read = '{"read_rows":{"workstation_ids":["OFF-003"]}}'
+    answer = '{"answer":{"message":"Преждевременный ответ"},"citations":[]}'
+    assert decode_registry_reply(read + answer) == {"read_rows": {"workstation_ids": ["OFF-003"]}}
+    assert decode_registry_reply(read + read) == {"read_rows": {"workstation_ids": ["OFF-003"]}}
+    assert decode_registry_reply(answer + answer) == {"answer": {"message": "Преждевременный ответ"}, "citations": []}
+    other_read = read.replace('OFF-003', 'OFF-004')
+    assert decode_registry_reply(read + other_read) == {"read_rows": {"workstation_ids": ["OFF-003"]}}
+    assert decode_registry_reply(read + 'extra') == {"read_rows": {"workstation_ids": ["OFF-003"]}}
+    for value in (answer + read, answer + answer + answer, answer + 'extra'):
+        with pytest.raises(ProviderError, match="provider_invalid_rag_json"):
+            decode_registry_reply(value)
+    with pytest.raises(ProviderError, match="provider_invalid_rag_json"):
+        decode_model_json(read + answer)
 
 
 def test_prompt_edit_preview_apply_and_idempotency(editable):

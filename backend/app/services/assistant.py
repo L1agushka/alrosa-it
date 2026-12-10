@@ -102,7 +102,7 @@ class AssistantService:
             self.repository.lock_model_dispatch(owner_id)
             if not self.repository.registry_access(owner_id):
                 raise ProviderError("registry_model_access_revoked")
-            return complete_json(messages, registry_model_endpoint(), timeout=45)
+            return complete_json(messages, registry_model_endpoint(), timeout=45, registry_tools=True)
 
     def call_model(self, owner_id: int, request: CloudBrief | list[dict[str, str]]):
         # Shared for this account only. Enabling privacy waits until calls already dispatched finish.
@@ -460,7 +460,12 @@ class AssistantService:
             raise AuditError("registry_model_unavailable", "Модель для анализа реестра недоступна на этом стенде", 503)
         sources_by_ref = {f"source_{index}": source for index, source in enumerate(sources, 1)}
         opted_in_history = [turn for turn in history if turn.registry_model and turn.response and turn.base_audit_id == audit_id]
-        messages = registry_assistant.registry_messages(SYSTEM, command.message, context, sources_by_ref, opted_in_history)
+        requested = registry_assistant.requested_workstations(command.message)
+        initial = None
+        if requested:
+            query = registry_assistant.RegistryPage(workstation_ids=requested)
+            initial = registry_assistant.page(self.repository, audit_id, query)
+        messages = registry_assistant.registry_messages(command.message, context, sources_by_ref, opted_in_history, initial)
         limit = Decimal(str(settings.assistant_budget_usd))
         with self.work:
             turn, created = self.repository.reserve(id_, owner_id, str(command.request_id), command.message,

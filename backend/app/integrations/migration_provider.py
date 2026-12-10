@@ -204,7 +204,25 @@ def responses_text(payload: dict[str, Any]) -> str:
     return "".join(parts)
 
 
-def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeout: int) -> tuple[dict, dict[str, int]]:
+def decode_registry_reply(text: str) -> dict:
+    try:
+        return decode_model_json(text)
+    except ProviderError as error:
+        cause = error.__cause__
+        if not isinstance(cause, json.JSONDecodeError) or cause.msg != "Extra data":
+            raise
+        request = decode_model_json(text[:cause.pos])
+        # Only the read is actionable here, even when a gateway appends a
+        # premature answer or an incomplete second object to the same output.
+        if set(request) == {"read_rows"}:
+            return request
+        if decode_model_json(text[cause.pos:]) != request:
+            raise
+        return request
+
+
+def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeout: int,
+                  registry_tools: bool = False) -> tuple[dict, dict[str, int]]:
     if endpoint is None:
         raise ProviderError("model_endpoint_forbidden")
     cloud = endpoint in {CHAT_CLOUD_ENDPOINT, RESPONSES_CLOUD_ENDPOINT}
@@ -241,7 +259,8 @@ def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeo
         content = responses_text(payload) if responses_api else payload["choices"][0]["message"]["content"]
         if not isinstance(content, str):
             raise ProviderError("provider_invalid_response")
-        return decode_model_json(content), normalize_usage(payload.get("usage"))
+        parsed = decode_registry_reply(content) if registry_tools else decode_model_json(content)
+        return parsed, normalize_usage(payload.get("usage"))
     except ProviderError:
         raise
     except httpx.TimeoutException as exc:
