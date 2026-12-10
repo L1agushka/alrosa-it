@@ -3,7 +3,9 @@
 """
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from jose import JWTError
 from sqlalchemy.orm import Session
@@ -18,7 +20,6 @@ from ...core.security import (
 )
 from ...dependencies.auth import get_current_user
 from ...models import User
-from ...schemas import Token, TokenRefresh
 from ...schemas.auth import CurrentUserRead, Registration
 from ...services.registration import InvalidInvitation, register_account
 from ...services.showcase import open_guest_workspace
@@ -26,6 +27,74 @@ from ...services.showcase import open_guest_workspace
 
 router = APIRouter()
 
+def _set_auth_cookies(
+    response: Response,
+    user_id: int,
+    auth_version: int,
+) -> None:
+    secure = settings.deployment_mode == "production"
+
+    access_token = create_access_token(user_id, auth_version)
+    refresh_token = create_refresh_token(user_id, auth_version)
+    csrf_token = secrets.token_urlsafe(32)
+
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        max_age=settings.access_token_expire_minutes * 60,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        max_age=settings.refresh_token_expire_days * 86400,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/api/v1/auth",
+    )
+
+    response.set_cookie(
+        key="csrf_token",
+        value=csrf_token,
+        max_age=settings.refresh_token_expire_days * 86400,
+        httponly=False,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    secure = settings.deployment_mode == "production"
+
+    response.delete_cookie(
+        "access_token",
+        path="/",
+        secure=secure,
+        httponly=True,
+        samesite="lax",
+    )
+
+    response.delete_cookie(
+        "refresh_token",
+        path="/api/v1/auth",
+        secure=secure,
+        httponly=True,
+        samesite="lax",
+    )
+
+    response.delete_cookie(
+        "csrf_token",
+        path="/",
+        secure=secure,
+        httponly=False,
+        samesite="lax",
+    )
 
 def _check_showcase(expected: bool) -> None:
     if (settings.deployment_mode == "showcase") != expected:
@@ -38,60 +107,123 @@ def showcase_status() -> dict[str, bool]:
 
 
 @router.post("/showcase", status_code=201, summary="Открыть личный учебный реестр")
-def showcase_session(db: Annotated[Session, Depends(get_db)]) -> dict[str, str]:
+def showcase_session(
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, bool]:
     _check_showcase(expected=True)
-    return {"access_token": create_access_token(open_guest_workspace(db), 0)}
+
+    user_id = open_guest_workspace(db)
+    _set_auth_cookies(response, user_id, 0)
+
+    return {"authenticated": True}
 
 
-@router.post("/token", response_model=Token, summary="Авторизация")
+@router.post("/token", summary="Авторизация")
 def login(
+    response: Response,
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
     db: Annotated[Session, Depends(get_db)],
 ):
     _check_showcase(expected=False)
+
     email = form.username.strip()
     user = db.query(User).filter(User.email == email).first()
+
     if user is None and email.lower() != email:
         user = db.query(User).filter(User.email == email.lower()).first()
-    if not user or not user.is_active or "\x00" in form.password or not verify_password(form.password, user.hashed_password):
+
+    if (
+        not user
+        or not user.is_active
+        or "\x00" in form.password
+        or not verify_password(form.password, user.hashed_password)
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Неверный email или пароль",
-            headers={"WWW-Authenticate": "Bearer"},
         )
-    return _tokens_for(user.id, user.auth_version)
 
+    _set_auth_cookies(response, user.id, user.auth_version)
 
-@router.post("/register", response_model=Token, status_code=201, summary="Принять приглашение")
-def register(body: Registration, db: Annotated[Session, Depends(get_db)]):
+    return {"authenticated": True}
+
+@router.post("/register", status_code=201, summary="Принять приглашение")
+def register(
+    body: Registration,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+):
     _check_showcase(expected=False)
+
     try:
         user_id = register_account(db, body)
     except InvalidInvitation:
-        raise HTTPException(status_code=400, detail="Приглашение недействительно") from None
-    return _tokens_for(user_id, 0)
+        raise HTTPException(
+            status_code=400,
+            detail="Приглашение недействительно",
+        ) from None
+
+    _set_auth_cookies(response, user_id, 0)
+
+    return {"authenticated": True}
 
 
-def _tokens_for(user_id: int, auth_version: int) -> Token:
-    return Token(
-        access_token=create_access_token(user_id, auth_version),
-        refresh_token=create_refresh_token(user_id, auth_version),
-    )
-
-
-@router.post("/refresh", response_model=Token, summary="Обновить access по refresh")
-def refresh(body: TokenRefresh, db: Annotated[Session, Depends(get_db)]):
+@router.post("/refresh", summary="Обновить access-токен")
+def refresh(
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+):
     _check_showcase(expected=False)
+
+    refresh_token = request.cookies.get("refresh_token")
+
+    if not refresh_token:
+        raise HTTPException(status_code=401, detail="Отсутствует refresh-токен")
+
     try:
-        user_id, version = session_claims(body.refresh_token, "refresh")
+        user_id, version = session_claims(refresh_token, "refresh")
     except JWTError:
-        raise HTTPException(status_code=401, detail="Невалидный refresh-токен") from None
+        raise HTTPException(
+            status_code=401,
+            detail="Невалидный refresh-токен",
+        ) from None
+
     user = db.get(User, user_id)
+
     if not user or not user.is_active or user.auth_version != version:
         raise HTTPException(status_code=401, detail="Пользователь недоступен")
-    return _tokens_for(user.id, user.auth_version)
 
+    _set_auth_cookies(response, user.id, user.auth_version)
+
+    return {"authenticated": True}
 
 @router.get("/me", response_model=CurrentUserRead, summary="Текущий пользователь")
 def me(current: Annotated[User, Depends(get_current_user)]):
     return CurrentUserRead.model_validate(current).model_copy(update={"showcase": settings.deployment_mode == "showcase"})
+
+@router.post("/logout", summary="Выход из системы")
+def logout(
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+):
+    refresh_token = request.cookies.get("refresh_token")
+
+    if refresh_token:
+        try:
+            user_id, version = session_claims(refresh_token, "refresh")
+            user = db.get(User, user_id)
+
+            if user and user.auth_version == version:
+                # Инвалидируем все сессии пользователя.
+                user.auth_version += 1
+                db.commit()
+
+        except JWTError:
+            pass
+
+    _clear_auth_cookies(response)
+
+    return {"authenticated": False}

@@ -22,13 +22,25 @@ function ShowcaseEntry({ onLogin }) {
         setPending(true);
         setError("");
         try {
-            const response = await fetch("/api/v1/auth/showcase", { method: "POST" });
+            const response = await fetch(
+                registering ? "/api/v1/auth/register" : "/api/v1/auth/token",
+                {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                        "Content-Type": registering
+                            ? "application/json"
+                            : "application/x-www-form-urlencoded",
+                    },
+                    body: registering ? JSON.stringify(payload) : payload,
+                }
+            );
             if (response.status === 429) {
                 setError("Все гостевые места заняты. Обратитесь к команде у стенда.");
                 return;
             }
             if (!response.ok) throw new Error();
-            onLogin((await response.json()).access_token);
+            onLogin();
         } catch {
             setError("Не удалось открыть демонстрацию. Проверьте подключение и попробуйте ещё раз.");
         } finally {
@@ -126,8 +138,7 @@ export default function LoginScreen({ onLogin }) {
                 body: registering ? JSON.stringify(payload) : payload,
             });
             if (response.ok) {
-                const session = await response.json();
-                onLogin(session.access_token);
+                onLogin();
             } else if (registering && response.status === 400) {
                 setError("Срок приглашения истёк или ссылка уже использована. Попросите администратора выдать новую.");
             } else if (registering && response.status === 422) {

@@ -22,7 +22,7 @@ import Welcome from "./Welcome";
 import MLAnalytics from "./MLAnalytics";
 import LoginScreen from "./LoginScreen.jsx";
 import { download } from "./engine";
-import { apiFetch, getToken } from "./api.js";
+import { apiFetch, getToken, setSessionActive } from "./api.js";
 
 const navigation = [
  { id: "assistant", icon: "chat", title: "Ассистент миграции" },
@@ -176,17 +176,72 @@ async function readResponse(response, fallback) {
 }
 
 function App() {
-    const [token, setToken] = useState(getToken);
-    if (!token) return <LoginScreen onLogin={next => {
-        localStorage.setItem("alrosa_token", next);
-        setToken(next);
-    }} />;
-    return <Workspace key={token} token={token} onLogout={() => {
-        localStorage.removeItem("alrosa_token");
-        clearClarificationDrafts();
-        clearPlanDrafts();
-        setToken("");
-    }} />;
+    const [token, setToken] = useState("checking");
+
+    useEffect(() => {
+        let cancelled = false;
+
+        async function restoreSession() {
+            try {
+                const response = await apiFetch("/api/v1/auth/me");
+
+                if (cancelled) return;
+
+                if (response.ok) {
+                    setSessionActive(true);
+                    setToken("authenticated");
+                } else {
+                    setSessionActive(false);
+                    setToken("");
+                }
+            } catch {
+                if (!cancelled) {
+                    setSessionActive(false);
+                    setToken("");
+                }
+            }
+        }
+
+        restoreSession();
+
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    if (token === "checking") {
+        return <div className="loading">Проверяем сессию…</div>;
+    }
+
+    if (!token) {
+        return (
+            <LoginScreen
+                onLogin={() => {
+                    setSessionActive(true);
+                    setToken("authenticated");
+                }}
+            />
+        );
+    }
+
+    return (
+        <Workspace
+            key={token}
+            token={token}
+            onLogout={async () => {
+                try {
+                    await apiFetch("/api/v1/auth/logout", {
+                        method: "POST",
+                    });
+                } finally {
+                    setSessionActive(false);
+                    clearClarificationDrafts();
+                    clearPlanDrafts();
+                    setToken("");
+                }
+            }}
+        />
+    );
 }
 
 const fieldLabels = {
