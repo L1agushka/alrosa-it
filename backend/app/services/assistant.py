@@ -13,8 +13,9 @@ from ..repositories.assistant import AssistantUnitOfWork
 from ..schemas.assistant import ConversationCreate, ConversationRead, InventoryChange, InventorySelector, InventoryUpdates, MaterialRead, MigrationAnswer, TurnAuditSource, TurnCreate, TurnRead
 from ..schemas.migration_conditions import Condition, Conditions, ConditionsCommand, ConditionsHistory, ConditionsRevision, PlanConfirmation, PlanReceipt, Step
 from .migration_diagram import build_scene, export_drawio
+from .decision_map import Place, decision_pages
 from .inventory_edits import propose, inventory_csv
-from .local_assistant import offline_answer
+from .local_assistant import PLACE_QUESTION, answer_for_place, offline_answer
 from .rule_impact import simulate_exact_allow
 from .materials import find_sources, read_material
 from .audit import AuditService, ImportAudit, parse_inventory
@@ -219,7 +220,8 @@ class AssistantService:
         audit = self.repository.stored_audit(turn.base_audit_id)
         return simulate_exact_allow(audit, department, software, self.repository.inventory(audit.id))
 
-    def diagram(self, id_: str, turn_id: str, owner_id: int, admin: bool, download: bool):
+    def diagram(self, id_: str, turn_id: str, owner_id: int, admin: bool, download: bool,
+                workstation: str | None = None):
         data = self.read(id_, owner_id, admin)
         turn = next((turn for turn in data["turns"] if turn.id == turn_id), None)
         if not turn or not turn.response or not turn.response.diagram:
@@ -227,7 +229,28 @@ class AssistantService:
         # The diagram's figures belong to this answer's immutable audit, even if
         # the conversation has since been attached to a newer registry.
         context = self.repository.audit_context(turn.base_audit_id, owner_id, admin)
-        return export_drawio(turn.response.diagram, context) if download else {"revision_id": turn.id, "scene": build_scene(turn.response.diagram, context)}
+        pages = []
+        if turn.base_audit_id is not None:
+            audit = self.repository.stored_audit(turn.base_audit_id)
+            source = (self.repository.accessible_audit(audit.source_audit_id, owner_id, admin)
+                      if audit.source_audit_id is not None else None)
+            source_id = source.id if source else None
+            question = PLACE_QUESTION.match(turn.prompt.strip())
+            focus = workstation or (question.group(2) if question else None)
+            rows, previous = self.repository.decision_places(audit.id, source_id, focus)
+            if workstation is not None and not rows:
+                raise AuditError("workstation_not_in_audit", "Места нет в проверке этой схемы", 404)
+            if focus and not rows:
+                rows, previous = self.repository.decision_places(audit.id, source_id, None)
+            plan = self.repository.latest_audit_conditions(id_, audit.id)
+            pages = decision_pages(context, rows, previous, source_id, plan)
+        elif workstation is not None:
+            raise AuditError("workstation_not_in_audit", "Места нет в проверке этой схемы", 404)
+        if download:
+            return export_drawio(turn.response.diagram, context, pages)
+        scene = build_scene(turn.response.diagram, context)
+        scene["pages"].extend(pages)
+        return {"revision_id": turn.id, "scene": scene}
 
     def read(self, id_: str, owner_id: int, admin: bool) -> dict:
         chat = self.repository.owned(id_, owner_id)
@@ -351,6 +374,16 @@ class AssistantService:
                 citations = [item.model_dump() for item in find_sources(query, list(latest_materials.values()))]
         if cloud is None and self.status(owner_id)["mode"] == "offline":
             answer = offline_answer(command.message, context)
+            match = PLACE_QUESTION.match(command.message.strip()) if chat.audit_session_id else None
+            if match:
+                question, name = match.groups()
+                audit = self.repository.stored_audit(chat.audit_session_id)
+                source = (self.repository.accessible_audit(audit.source_audit_id, owner_id, admin)
+                          if audit.source_audit_id is not None else None)
+                rows, earlier = self.repository.decision_places(audit.id, source.id if source else None, name)
+                message = answer_for_place(question, name, audit.id, Place.from_row(rows[0]) if rows else None,
+                                           Place.from_row(earlier[name]) if name in earlier else None)
+                answer = answer.model_copy(update={"message": message, "questions": []})
             if command.message.casefold().startswith("по материалам:"):
                 message = "Нашёл подходящие фрагменты в материалах проекта. Откройте источники под ответом." if citations else "В материалах проекта ничего подходящего не нашлось. Уточните название программы или условия."
                 answer = answer.model_copy(update={"message": message, "questions": []})

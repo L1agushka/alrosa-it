@@ -2,11 +2,44 @@
 import re
 
 from ..schemas.assistant import DiagramNode, InventoryChange, InventorySelector, InventoryUpdates, MigrationAnswer, MigrationDiagram, PlanProposal, ProposedCondition, ProposedPlanStep, Question
+from .decision_map import Place, STATUSES
 
 EDIT = re.compile(
     r'(?:установи|измени)\s+(ОЗУ|диск|ядра)\s+(?:на\s+)?([0-9]{1,7})(?:\s+ГБ)?\s+'
     r'(?:для|в)\s+(подразделени[яеи]|места)\s+[«"]([^»"\r\n]{1,255})[»"]\.?', re.IGNORECASE,
 )
+PLACE_QUESTION = re.compile(
+    r'^(почему|что мешает|что изменилось|какой статус|готово ли)\b[^«"\r\n]*[«"]([^»"\r\n]{1,100})[»"]',
+    re.IGNORECASE,
+)
+
+
+def answer_for_place(question: str, name: str, audit_id: int, place: Place | None,
+                     previous: Place | None) -> str:
+    if place is None:
+        return f"В проверке №{audit_id} нет места «{name}». Сверьте номер в реестре."
+    status = STATUSES[place.status][0]
+    heading = f"Место «{name}» в проверке №{audit_id} · {status}."
+    if question.casefold() == "что изменилось":
+        if previous is None:
+            return f"{heading} Для этого места исходная оценка недоступна."
+        names = ("Ядра CPU", "ОЗУ, ГБ", "Диск, ГБ")
+        changed = [f"{label} · {old} → {new}." for label, old, new in zip(names, previous.specs, place.specs)
+                   if old != new]
+        for label, reasons in (("Снято", previous.reasons - place.reasons),
+                               ("Добавлено", place.reasons - previous.reasons)):
+            changed.extend(f"{label} · {item.rstrip('.')}." for item in sorted(reasons)[:4])
+        if previous.status != place.status:
+            changed.append(f"Статус ранее · {STATUSES[previous.status][0]}.")
+        return " ".join([heading, *changed] if changed else [heading, "Статус, оборудование и замечания совпадают."])
+    if place.status == "unassessed":
+        return f"{heading} Выполните оценку, чтобы получить причины и расчётную волну."
+    reasons = " · ".join(sorted(place.reasons)[:4])
+    remaining = len(place.reasons) - 4
+    if remaining > 0:
+        reasons += f". Остальные {remaining} видны в ветке рабочего места"
+    detail = f"Сохранённые замечания — {reasons}." if reasons else "Сохранённых замечаний нет."
+    return f"{heading} {detail}"
 
 
 def offline_answer(message: str, context: dict) -> MigrationAnswer:

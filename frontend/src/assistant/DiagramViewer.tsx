@@ -5,10 +5,10 @@ import { ApiError, isRecord, type AuthClient } from './client';
 import './diagram.css';
 
 interface Box { id: string; text: string; x: number; y: number; width: number; height: number;
-  kind: string; fill: string; stroke: string; color: string; dashed: boolean; font_size: number; radius?: number; bold?: boolean; image?: string | null }
+  kind: string; fill: string; stroke: string; color: string; dashed: boolean; font_size: number; radius?: number; bold?: boolean; image?: string | null; link_page?: string }
 interface Edge { id: string; source: string; target: string; points: number[][]; color: string;
   rule_id: string; start_arrow: string; end_arrow: string; dashed: boolean }
-interface Page { id: string; title: string; width: number; height: number; boxes: Box[]; edges: Edge[] }
+interface Page { id: string; title: string; width: number; height: number; background?: string; boxes: Box[]; edges: Edge[] }
 interface RuleRow { id: string; sender_side: string; senders: string[]; receiver: string;
   mode: string; protocol: string | null; destination_port: number | null; service: string; policy: string;
   two_way?: boolean; provisional?: boolean }
@@ -17,7 +17,9 @@ interface Scene { schema_version: number; background: string; pages: Page[]; rul
 function parse(value: unknown): Scene {
   const revision19 = isRecord(value) && value.profile === 'calculated-sinoniks-19';
   if (!isRecord(value) || value.schema_version !== 1 || value.background !== '#252528'
-    || !Array.isArray(value.pages) || !value.pages.length || value.pages.length > (revision19 ? 86 : 8)) throw new ApiError(502, 'invalid_response');
+    || !Array.isArray(value.pages) || !value.pages.length || value.pages.length > (revision19 ? 86 : 13)) throw new ApiError(502, 'invalid_response');
+  const pageIds = new Set(value.pages.map(page => isRecord(page) && page.id));
+  const hex = (v: unknown): boolean => typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v);
   if (value.rule_rows !== undefined && (!Array.isArray(value.rule_rows) || value.rule_rows.length > (revision19 ? 256 : 24)
     || !value.rule_rows.every(row => isRecord(row) && ['id', 'sender_side', 'receiver', 'mode', 'service', 'policy'].every(key => typeof row[key] === 'string')
       && (row.protocol == null || typeof row.protocol === 'string')
@@ -28,11 +30,13 @@ function parse(value: unknown): Scene {
       && Array.isArray(row.senders) && row.senders.every(sender => typeof sender === 'string')))) throw new ApiError(502, 'invalid_response');
   for (const page of value.pages) {
     if (!isRecord(page) || typeof page.id !== 'string' || typeof page.title !== 'string'
+      || (page.background !== undefined && !hex(page.background))
       || !Array.isArray(page.boxes) || !Array.isArray(page.edges) || page.boxes.length > 500 || page.edges.length > 500
       || ![page.width, page.height].every(n => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 50000)) throw new ApiError(502, 'invalid_response');
-    const color = (v: unknown): boolean => typeof v === 'string' && /^(#[0-9A-Fa-f]{6}|none)$/.test(v);
+    const color = (v: unknown): boolean => v === 'none' || hex(v);
     for (const box of page.boxes) {
       if (!isRecord(box) || typeof box.id !== 'string' || typeof box.text !== 'string' || box.text.length > 40000
+        || (box.link_page !== undefined && (typeof box.link_page !== 'string' || !pageIds.has(box.link_page)))
         || ![box.x, box.y, box.width, box.height, box.font_size].every(n => typeof n === 'number' && Number.isFinite(n))
         || ![box.fill, box.stroke, box.color].every(color)
         || (box.image != null && (typeof box.image !== 'string' || box.image.length > 4000 || !/^[A-Za-z0-9+/=]+$/.test(box.image)))) throw new ApiError(502, 'invalid_response');
@@ -46,8 +50,9 @@ function parse(value: unknown): Scene {
   return value as unknown as Scene;
 }
 
-export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady, renderEvidence }: {
+export function DiagramViewer({ auth, chatId, revisionId, workstation, onExpired, onReady, renderEvidence }: {
   auth: AuthClient; chatId: string; revisionId: string; onExpired: () => void; onReady?: () => void; renderEvidence?: (status: string) => ReactNode;
+  workstation?: string;
 }) {
   const [lane, setLane] = useState<string | null>(null);
   const laneDetails = useRef<HTMLDivElement>(null);
@@ -73,12 +78,15 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady, re
   useEffect(() => {
     let live = true;
     setScene(null); setError('');
-    void auth.request(`/api/v1/assistant/conversations/${chatId}/diagram/${revisionId}`).then(raw => {
+    const query = workstation ? `?${new URLSearchParams({workstation})}` : '';
+    void auth.request(`/api/v1/assistant/conversations/${chatId}/diagram/${revisionId}${query}`).then(raw => {
       if (!isRecord(raw) || raw.revision_id !== revisionId) throw new ApiError(502, 'invalid_response');
       const parsed = parse(raw.scene);
       if (live) {
         setScene(parsed);
-        setIndex(parsed.pages[0].id === 'migration-map' && window.matchMedia('(max-width: 760px)').matches ? 1 : 0);
+        const overview = parsed.pages.findIndex(page => page.id === (workstation ? 'decision-place' : 'decision-overview'));
+        setIndex(overview >= 0 ? overview :
+          parsed.pages[0].id === 'migration-map' && window.matchMedia('(max-width: 760px)').matches ? 1 : 0);
         setZoom(1); setPan({ x: 0, y: 0 });
       }
     }).catch(failure => {
@@ -89,7 +97,7 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady, re
         : 'Не удалось загрузить схему.'));
     });
     return () => { live = false; };
-  }, [auth, chatId, revisionId, retry]);
+  }, [auth, chatId, revisionId, retry, workstation]);
   useEffect(() => {
     if (!scene) return;
     let second = 0;
@@ -114,7 +122,8 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady, re
     const copy = doc.importNode(drawing.current, true);
     copy.setAttribute('viewBox', `0 0 ${page.width} ${page.height}`);
     copy.removeAttribute('style');
-    const ink: Record<string,string> = {'#303035':'#edf3f0','#e8e8ed':'#202924','#c4c4ce':'#384942','#9ad3be':'#326853','#38383f':'#dce5e0','#8e8e98':'#64726b','#85858f':'#667770','#9d9da8':'#54635c'};
+    const ink: Record<string,string> = {'#303035':'#edf3f0','#e8e8ed':'#202924','#c4c4ce':'#384942','#9ad3be':'#326853','#38383f':'#dce5e0','#8e8e98':'#64726b','#85858f':'#667770','#9d9da8':'#54635c',
+      '#233136':'#edf3f0','#405257':'#64726b','#f0f6f2':'#202924','#becdc8':'#384942','#a7dbc5':'#326853','#f4cd91':'#795212','#f6a99e':'#8f3b30'};
     for (const element of copy.querySelectorAll('[fill], [stroke]')) {
       for (const attribute of ['fill','stroke']) {
         const value = element.getAttribute(attribute)?.toLowerCase();
@@ -131,16 +140,21 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady, re
   function box(item: Box) {
     const isMap = page?.id === 'migration-map' && Boolean(renderEvidence);
     const status = item.id.replace(/^node:(action:)?/, '');
-    const action = isMap && item.id.startsWith('node:') && Object.hasOwn(labels, status);
+    const link = item.link_page ? scene?.pages.findIndex(p => p.id === item.link_page) ?? -1 : -1;
+    const action = link >= 0 || (isMap && item.id.startsWith('node:') && Object.hasOwn(labels, status));
+    function activate(): void {
+      if (link < 0) { setLane(status); return; }
+      setIndex(link); fit(); drawing.current?.focus({preventScroll:true});
+    }
     return <g key={item.id} data-node-id={item.id}
       role={action ? 'button' : undefined} tabIndex={action ? 0 : undefined}
-      aria-label={action ? labels[status] : undefined} aria-pressed={action ? lane === status : undefined}
+      aria-label={link >= 0 ? item.text : action ? labels[status] : undefined} aria-pressed={action && link < 0 ? lane === status : undefined}
       className={action ? 'migration-map-node' : undefined}
       pointerEvents={isMap && item.kind === 'detail' ? 'none' : undefined}
       onPointerDown={action ? e => e.stopPropagation() : undefined}
-      onClick={action ? () => setLane(status) : undefined}
+      onClick={action ? activate : undefined}
       onKeyDown={action ? e => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setLane(status); }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); activate(); }
       } : undefined}><title>{item.text}</title>
       <rect x={item.x} y={item.y} width={item.width} height={item.height} rx={item.radius ?? 10}
         fill={item.fill} stroke={item.stroke} strokeWidth={2} strokeDasharray={item.dashed ? '8 6' : undefined} />
@@ -171,8 +185,8 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady, re
       <label>Вид <select aria-label="Вид схемы" value={index} onChange={event => { setIndex(Number(event.target.value)); fit(); }}>
         {scene.pages.map((item, n) => <option key={item.id} value={n}>{item.title}</option>)}
       </select></label></div>
-    <svg ref={drawing} role={page.id === "migration-map" && renderEvidence ? "group" : "img"} aria-label={`Схема миграции · ${page.title}`} tabIndex={0}
-      viewBox={`${view.x} ${view.y} ${width} ${height}`} style={{ background: scene.background, height: 'auto', aspectRatio: `${page.width} / ${page.height}` }}
+    <svg ref={drawing} role={(page.id === "migration-map" && renderEvidence) || page.boxes.some(item => item.link_page) ? "group" : "img"} aria-label={`Схема миграции · ${page.title}`} tabIndex={0}
+      viewBox={`${view.x} ${view.y} ${width} ${height}`} style={{ background: page.background ?? scene.background, height: 'auto', aspectRatio: `${page.width} / ${page.height}` }}
       onKeyDown={event => { const keys: Record<string, number[]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
         if (keys[event.key]) { event.preventDefault(); const [x, y] = keys[event.key]; setPan(old => ({ x: old.x + x * width / 10, y: old.y + y * height / 10 })); } }}
       onPointerDown={event => { if (event.button !== 0) return; const rect = event.currentTarget.getBoundingClientRect();
@@ -185,7 +199,16 @@ export function DiagramViewer({ auth, chatId, revisionId, onExpired, onReady, re
       {page.boxes.filter(item => ['zone', 'appliance'].includes(item.kind)).map(box)}
       {page.edges.map(edge => <polyline key={edge.id} data-edge-id={edge.id} points={edge.points.map(p => p.join(',')).join(' ')} fill="none" stroke={edge.color} strokeWidth={2} strokeDasharray={edge.dashed ? '5 5' : undefined} markerStart={marker(edge, true)} markerEnd={marker(edge, false)}><title>{edge.rule_id}</title></polyline>)}
       {page.boxes.filter(item => !['zone', 'appliance'].includes(item.kind)).sort((a, b) => Number(a.kind === 'detail') - Number(b.kind === 'detail')).map(box)}
-    </svg><p className="diagram-hint">Потяните схему для перемещения. Масштаб указан относительно полного вида. Текст элементов доступен при наведении.</p>
+    </svg>
+    {page.id.startsWith('decision-') && <details className="decision-readable">
+      <summary>Текст и переходы на листе</summary>
+      <ul>{page.boxes.filter(item => item.text && item.id !== 'heading').map(item => <li key={item.id}>
+        {item.link_page ? <button type="button" onClick={() => { setIndex(scene.pages.findIndex(p => p.id === item.link_page)); fit(); }}>
+          {item.text}
+        </button> : item.text.replaceAll('\n', ' ')}
+      </li>)}</ul>
+    </details>}
+    <p className="diagram-hint">Увеличьте схему и потяните её для перемещения.</p>
     {page.id === 'migration-map' && renderEvidence && <div className="map-lane-picker" role="group" aria-label="Рабочие места по веткам">
       {Object.entries(labels).map(([status, label]) => <button key={status} type="button" className="ghost-btn"
         aria-pressed={lane === status} onClick={() => setLane(lane === status ? null : status)}>{label}</button>)}

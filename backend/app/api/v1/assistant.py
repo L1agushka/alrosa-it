@@ -102,11 +102,13 @@ def turn_audit_source(id_: UUID, turn_id: UUID, app: Service, current: Viewer):
 
 
 @router.get("/conversations/{id_}/diagram/{turn_id}")
-def diagram(id_: UUID, turn_id: UUID, app: Service, current: Viewer, download: bool = False):
-    result = app.diagram(str(id_), str(turn_id), current.id, current.role.value == "admin", download)
+def diagram(id_: UUID, turn_id: UUID, app: Service, current: Viewer, download: bool = False,
+            workstation: Annotated[str | None, Query(min_length=1, max_length=100)] = None):
+    result = app.diagram(str(id_), str(turn_id), current.id, current.role.value == "admin", download, workstation)
     if download:
-        return Response(result, media_type="application/xml",
-                        headers={"Content-Disposition": 'attachment; filename="migration.drawio"'})
+        return Response(result, media_type="application/xml", headers={
+            "Content-Disposition": 'attachment; filename="migration.drawio"',
+        })
     return result
 
 

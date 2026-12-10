@@ -8,7 +8,7 @@ const labels = {
   blocked: 'С ограничениями',
 };
 
-export default function MapEvidence({chatId, turnId, status, activeAudit, canEdit, onDraft}) {
+export default function MapEvidence({chatId, turnId, status, activeAudit, canEdit, onDraft, onShowWorkstation}) {
   const [department, setDepartment] = useState('');
   const [reason, setReason] = useState('');
   const [state, setState] = useState(null);
@@ -78,6 +78,7 @@ export default function MapEvidence({chatId, turnId, status, activeAudit, canEdi
           {[...row.hardware,...row.software].length > 0
             ? <ul>{[...row.hardware,...row.software].map((issue,i) => <li key={i}>{issue}</li>)}</ul>
             : <p>В сохранённой оценке замечаний нет.</p>}
+          <button type="button" className="ghost-btn" onClick={() => onShowWorkstation(row.id)}>Открыть на схеме</button>
           {row.software.length > 0 && activeAudit && canEdit && <button className="ghost-btn" type="button" onClick={() => {
             const name = row.software[0].split(' · ')[0].replace(/[«»"\r\n]/g, '').slice(0,74);
             onDraft(`Добавь шаг «Проверить ${name} на целевой ОС». Ответственный: ИТ подразделения. Критерий: Подтвердить рабочий сценарий или согласовать замену`);

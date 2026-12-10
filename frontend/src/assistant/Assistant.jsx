@@ -67,6 +67,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState('');
+  const [mapSelection, setMapSelection] = useState(null);
   const [mobileView, setMobileView] = useState('dialogue');
   const [draftAuditId, setDraftAuditId] = useState(null);
   const [auditToAttach, setAuditToAttach] = useState('');
@@ -86,6 +87,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const selectedChat = chats.find(chat => chat.id === active);
   const diagrams = turns.filter(turn => turn.response?.diagram);
   const selectedRevision = diagrams.find(turn => turn.id === revision) || diagrams.at(-1);
+  const mapWorkstation = mapSelection?.turnId === selectedRevision?.id ? mapSelection?.workstation : undefined;
   const latestAnswer = turns.findLast(turn => turn.response);
   const newChatAudit = draftAuditId ?? (showcase ? currentSessionId : null);
   const attachedAudit = active ? selectedChat?.audit_session_id ?? null : newChatAudit;
@@ -216,7 +218,9 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
 
   const download = async () => {
     try {
-      const response = await apiFetch(`/api/v1/assistant/conversations/${active}/diagram/${selectedRevision.id}?download=true`);
+      const query = new URLSearchParams({download:'true'});
+      if (mapWorkstation) query.set('workstation', mapWorkstation);
+      const response = await apiFetch(`/api/v1/assistant/conversations/${active}/diagram/${selectedRevision.id}?${query}`);
       if (!response.ok) throw new Error('Не удалось скачать схему. Попробуйте ещё раз');
       const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a');
       link.href = url; link.download = 'migration.drawio'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -294,11 +298,13 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       {active && sideView==='materials' && <MaterialsPanel key={active} chatId={active} busy={busy} onSearch={query=>{setMobileView('dialogue');void send(`По материалам: ${query}`);}}/>}
       {sideView === 'inventory' && <InventoryPanel key={register.audit_id || 'empty'} rows={register.rows} auditId={register.audit_id} canEdit={canEdit} canMove={Boolean(active && register.audit_id && !busy)} onMove={move=>{setMobileView('dialogue');return send('Предпросмотр изменения подразделения',null,move);}} onPrompt={text => {setDraft(text);setMobileView('dialogue');composer.current?.focus();}}/>}
       {sideView === 'plan' && planView==='map' && selectedRevision && <>
-        <div className="diagram-heading"><div><h2>Карта миграции</h2><p>Выберите ветку карты, чтобы открыть рабочие места и причины.</p></div><button className="ghost-btn" onClick={download}>Карта в draw.io</button></div>
-        <label className="revision-select">Версия схемы<select value={selectedRevision.id} onChange={e => setRevision(e.target.value)}>{diagrams.map((turn, index) => <option key={turn.id} value={turn.id}>Версия {index + 1} · {turn.response.diagram.title}</option>)}</select></label>
-        <DiagramViewer key={selectedRevision.id} auth={diagramAuth} chatId={active} revisionId={selectedRevision.id} onExpired={() => location.reload()}
+        <div className="diagram-heading"><div><h2>Схема миграции</h2><p>Откройте граф решений или разберите рабочее место. Список мест доступен в ветках листа «Карта миграции».</p></div><button className="ghost-btn" onClick={download}>Скачать draw.io</button></div>
+        <label className="revision-select">Версия схемы<select value={selectedRevision.id} onChange={e => {setMapSelection(null); setRevision(e.target.value);}}>{diagrams.map((turn, index) => <option key={turn.id} value={turn.id}>Версия {index + 1} · {turn.response.diagram.title}</option>)}</select></label>
+        {mapWorkstation && <button type="button" className="ghost-btn" onClick={() => setMapSelection(null)}>Сбросить выбор рабочего места</button>}
+        <DiagramViewer key={selectedRevision.id} auth={diagramAuth} chatId={active} revisionId={selectedRevision.id} workstation={mapWorkstation} onExpired={() => location.reload()}
           renderEvidence={selectedRevision.base_audit_id ? status => <MapEvidence key={status} chatId={active} turnId={selectedRevision.id} status={status}
             activeAudit={selectedRevision.base_audit_id === attachedAudit} canEdit={canEdit && !busy}
+            onShowWorkstation={workstation => setMapSelection({turnId: selectedRevision.id, workstation})}
             onDraft={async message => {
               if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
               setDraft(message);

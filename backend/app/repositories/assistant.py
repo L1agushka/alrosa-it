@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
-from sqlalchemy import select, func
+from sqlalchemy import case, select, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 from ..domain.errors import AuditError
@@ -51,6 +51,12 @@ class AssistantRepository:
             query.order_by(ConditionRevision.revision.desc()).limit(limit)
         )]
 
+    def latest_audit_conditions(self, id_: str, audit_id: int) -> ConditionsRevision | None:
+        row = self.db.scalar(select(ConditionRevision).where(
+            ConditionRevision.conversation_id == id_, ConditionRevision.audit_id == audit_id,
+        ).order_by(ConditionRevision.revision.desc()).limit(1))
+        return ConditionsRevision.model_validate(row) if row else None
+
     def materials(self, id_: str) -> list[AssistantMaterial]:
         return list(self.db.scalars(select(AssistantMaterial).where(AssistantMaterial.conversation_id == id_)
                                     .order_by(AssistantMaterial.created_at.desc(), AssistantMaterial.id)))
@@ -76,12 +82,19 @@ class AssistantRepository:
     def audit_context(self, audit_id: int | None, owner_id: int, admin: bool) -> dict:
         if audit_id is None:
             return {"audit": None, "notice": "Реестр не подключён. Нельзя сообщать результаты его проверки."}
+        audit = self.accessible_audit(audit_id, owner_id, admin)
+        if audit is None:
+            raise AuditError("audit_not_found", "Аудит недоступен для подключения", 404)
+        return self._audit_context(audit)
+
+    def accessible_audit(self, audit_id: int, owner_id: int, admin: bool) -> AuditSession | None:
         query = select(AuditSession).where(AuditSession.id == audit_id)
         if not admin:
             query = query.where(AuditSession.created_by == owner_id)
-        audit = self.db.scalar(query)
-        if audit is None:
-            raise AuditError("audit_not_found", "Аудит недоступен для подключения", 404)
+        return self.db.scalar(query)
+
+    def _audit_context(self, audit: AuditSession) -> dict:
+        audit_id = audit.id
         groups = self.db.execute(select(Workstation.department, func.count(Workstation.id))
             .where(Workstation.audit_session_id == audit_id).group_by(Workstation.department)
             .order_by(func.count(Workstation.id).desc()).limit(20)).all()
@@ -119,6 +132,27 @@ class AssistantRepository:
                                  for name, status, count in distribution],
                 "obstacles": [{"reason": message, "workstations": count} for message, count in obstacles],
                 "notice": "Сохранённая проверка. Рабочие сценарии и полноту совместимости нужно подтвердить."}
+
+    def decision_places(self, audit_id: int, source_id: int | None, workstation: str | None):
+        load = selectinload(Workstation.assessment).options(
+            selectinload(Assessment.blockers), selectinload(Assessment.target_os),
+        )
+        query = select(Workstation).where(Workstation.audit_session_id == audit_id).options(load)
+        if workstation is not None:
+            query = query.where(Workstation.workstation_ext_id == workstation)
+        else:
+            priority = case((Assessment.status == AssessmentStatus.blocked, 0),
+                            (Assessment.status == AssessmentStatus.upgrade_required, 1),
+                            (Assessment.status == AssessmentStatus.ready, 2), else_=3)
+            query = query.outerjoin(Assessment).order_by(priority, Workstation.workstation_ext_id).limit(25)
+        rows = self.db.scalars(query).all()
+        previous = {}
+        if source_id is not None and rows:
+            previous = {row.workstation_ext_id: row for row in self.db.scalars(select(Workstation).where(
+                Workstation.audit_session_id == source_id,
+                Workstation.workstation_ext_id.in_([row.workstation_ext_id for row in rows]),
+            ).options(load))}
+        return rows, previous
 
     def map_evidence(self, audit_id: int, status: str, department: str | None, reason: str | None) -> dict:
         scope = [Workstation.audit_session_id == audit_id, Assessment.status == AssessmentStatus(status)]

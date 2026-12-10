@@ -525,6 +525,47 @@ def test_map_uses_saved_audit_and_preview_does_not_write_rules(editable):
     assert client.get(prefix + "/evidence", params={"status": "upgrade_required"}).json()["count"] == 2
 
 
+def test_decision_graph_uses_selected_place_saved_plan_and_audit_lineage(editable):
+    client, chat_id, audit_id, turn_id = editable
+    prefix = f"/api/v1/assistant/conversations/{chat_id}"
+    applied = client.post(f"{prefix}/changes/{turn_id}", json={"expected_base_audit_id": audit_id})
+    assert applied.status_code == 200, applied.text
+    new_audit = applied.json()["audit_id"]
+    turn = send(client, chat_id, "Подготовь схему проверки").json()
+    conditions = {key: {"status": "unknown"} for key in ("target", "software", "workflows", "peripherals", "integrations")}
+    conditions["steps"] = [{"id": "print", "title": "Проверить печать", "status": "planned"}]
+    saved = client.put(f"{prefix}/conditions", json={
+        "expected_revision": 0, "expected_audit_id": new_audit, "conditions": conditions,
+    })
+    assert saved.status_code == 200, saved.text
+    path = f"{prefix}/diagram/{turn['id']}"
+    response = client.get(path, params={"workstation": "EDIT-2"})
+    assert response.status_code == 200, response.text
+    pages = {p["id"]: p for p in response.json()["scene"]["pages"]}
+    assert pages["decision-overview"]["boxes"][1]["text"] == f"Проверка №{new_audit} · 2 рабочих мест"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "EDIT-2" in str(pages["decision-place"])
+    comparison = str(pages["decision-compare"])
+    assert "8 ГБ ОЗУ" in comparison and "16 ГБ ОЗУ" in comparison
+    assert "Проверить печать" in str(pages["decision-plan"])
+    graph = pages["decision-graph"]
+    assert len(graph["edges"]) == 6
+    assert all(box["link_page"] in pages for box in graph["boxes"] if "link_page" in box)
+    xml = fromstring(client.get(path, params={"workstation": "EDIT-2", "download": "true"}).text)
+    assert xml.find("diagram").attrib["id"] == "decision-overview"
+    assert xml.find(".//object[@id='link-graph']").attrib["link"] == "data:page/id,decision-graph"
+    assert client.get(path, params={"workstation": "OUTSIDE"}).status_code == 404
+    followup = send(client, chat_id, 'Что изменилось у рабочего места «EDIT-2»?').json()
+    assert "8 → 16" in followup["response"]["message"]
+    assert not followup["response"]["questions"]
+    focused = client.get(f"{prefix}/diagram/{followup['id']}").json()["scene"]["pages"]
+    focused_place = next(page for page in focused if page["id"] == "decision-place")
+    assert "EDIT-2" in str(focused_place)
+    original = client.get(f"{prefix}/diagram/{turn_id}").json()["scene"]["pages"]
+    assert "decision-compare" not in {page["id"] for page in original}
+    assert "Проверить печать" not in str(original)
+
+
 def test_plan_proposal_receipt_and_old_revision_check(editable):
     client, chat_id, audit_id, _ = editable
     plan = f"/api/v1/assistant/conversations/{chat_id}"

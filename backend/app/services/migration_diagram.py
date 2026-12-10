@@ -218,16 +218,18 @@ def build_migration_map(context: dict) -> dict:
     return dict(id="migration-map", title="Карта миграции", width=960, height=1156, boxes=boxes, edges=edges)
 
 
-def export_drawio(diagram: MigrationDiagram, context: dict | None = None) -> str:
+def export_drawio(diagram: MigrationDiagram, context: dict | None = None,
+                  decision_pages: list[dict] | None = None) -> str:
     root = Element("mxfile", host="Migration Desk")
-    for scene in build_scene(diagram, context)["pages"]:
+    for scene in (decision_pages or []) + build_scene(diagram, context)["pages"]:
         export_page(root, scene)
     return tostring(root, encoding="unicode")
 
 
 def export_page(root: Element, scene: dict) -> None:
     page = SubElement(root, "diagram", name=scene["title"], id=scene["id"])
-    graph = SubElement(page, "mxGraphModel", page="1", background="#252528", pageWidth=str(scene["width"]), pageHeight=str(scene["height"]))
+    graph = SubElement(page, "mxGraphModel", page="1", background=scene.get("background", "#252528"),
+                       pageWidth=str(scene["width"]), pageHeight=str(scene["height"]))
     cells = SubElement(graph, "root")
     SubElement(cells, "mxCell", id="0")
     SubElement(cells, "mxCell", id="1", parent="0")
@@ -241,11 +243,18 @@ def export_page(root: Element, scene: dict) -> None:
         style = (f"rounded=1;whiteSpace=wrap;html=0;fillColor={box['fill']};strokeColor={box['stroke']};"
                  f"fontColor={box['color']};fontSize={box['font_size']};align=left;verticalAlign=top;spacing=12;"
                  + ("fontStyle=1;" if box.get("bold") else "") + ("dashed=1;" if box["dashed"] else ""))
-        cell = SubElement(cells, "mxCell", id=box["id"], value=box["text"], vertex="1", parent=parent, style=style)
+        if target := box.get("link_page"):
+            link = SubElement(cells, "object", id=box["id"], label=box["text"], link=f"data:page/id,{target}")
+            cell = SubElement(link, "mxCell", vertex="1", parent=parent, style=style)
+        else:
+            cell = SubElement(cells, "mxCell", id=box["id"], value=box["text"], vertex="1", parent=parent, style=style)
         SubElement(cell, "mxGeometry", x=str(x), y=str(y), width=str(box["width"]), height=str(box["height"]), attrib={"as": "geometry"})
     for index, edge in enumerate(scene["edges"]):
+        style = f"endArrow=open;html=0;strokeColor={edge['color']};"
+        if edge["id"].startswith("route-"):
+            style += "exitX=0.5;exitY=1;entryX=0.5;entryY=0;"
         cell = SubElement(cells, "mxCell", id=f"edge:{index}", value=edge["rule_id"], edge="1", parent="1",
-                          source=edge["source"], target=edge["target"], style=f"endArrow=open;html=0;strokeColor={edge['color']};")
+                          source=edge["source"], target=edge["target"], style=style)
         geometry = SubElement(cell, "mxGeometry", relative="1", attrib={"as": "geometry"})
         if edge["points"][1:-1]:
             points = SubElement(geometry, "Array", attrib={"as": "points"})

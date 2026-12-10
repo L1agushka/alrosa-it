@@ -14,6 +14,14 @@
 .diagram-toolbar button,.diagram-toolbar select { min-height:44px; }
 
 .migration-map-node { cursor: pointer; }
+.decision-readable { display:none; }
+@media (max-width:760px) {
+  .decision-readable { display:block; padding:8px 0; }
+  .decision-readable summary { min-height:44px; padding-block:10px; cursor:pointer; }
+  .decision-readable ul { padding-inline-start:22px; overflow-wrap:anywhere; }
+  .decision-readable li { margin-block:6px; }
+  .decision-readable button { min-height:44px; color:var(--ice); }
+}
 .migration-map-node:hover rect, .migration-map-node:focus-visible rect, .migration-map-node[aria-pressed="true"] rect { stroke: var(--ice); stroke-width: 4; }
 .map-lane-picker { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
 .map-lane-picker > button { min-height: 40px; }
