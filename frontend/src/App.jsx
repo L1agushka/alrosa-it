@@ -11,7 +11,7 @@ import AdminPanel from "./AdminPanel"; // 🆕 Импорт панели адм�
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import "./Design.css";
-import { Count, Panel } from "./ui";
+import { Panel } from "./ui";
 import Builder from "./Builder";
 import DepartmentReport from "./DepartmentReport";
 import AuditAccess from "./AuditAccess";
@@ -870,10 +870,11 @@ function Workspace({ token, onLogout }) {
                                         ["Готовы", ready, "ok"],
                                         ["Частично", n("Частично"), "warn"],
                                         ["Не готовы", n("Не готов"), "bad"],
+                                        ...(n("Нет оценки") ? [["Нет оценки", n("Нет оценки"), ""]] : []),
                                     ].map(([l, v, t], i) => (
                                         <div className={`stat-card ${t}`} key={l} style={{ "--i": i }}>
                                             <span>{l}</span>
-                                            <strong><Count to={v} /></strong>
+                                            <strong>{v}</strong>
                                         </div>
                                     ))}
                                 </div>
