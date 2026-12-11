@@ -1,18 +1,13 @@
 from copy import deepcopy
+from hashlib import sha256
+from json import dumps
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert
+from ..core.config import settings
 from ..models.group_policy import GroupPolicy
 from ..schemas.group_policy import PolicySettings
-
-
-DEFAULT_RULES = [
-    {"id": "rule-torrent", "pattern": "torrent", "software_name": "BitTorrent / uTorrent",
-     "category": "Системные утилиты", "status": "blocker", "alternative": "Удалить P2P-клиент",
-     "note": "Пример политики ИБ, требует согласования в организации", "weight": 100, "severity": "blocker"},
-    {"id": "rule-anydesk", "pattern": "anydesk", "software_name": "AnyDesk",
-     "category": "Удалённый доступ", "status": "blocker", "alternative": "Согласованный удалённый доступ",
-     "note": "Пример политики ИБ, требует согласования в организации", "weight": 100, "severity": "blocker"},
-]
+from ..domain.policy_defaults import DEFAULT_RULES
+from ..domain.errors import AuditError
 
 
 def normalize_group(name: str) -> str:
@@ -26,6 +21,8 @@ def get_policy(db: Session, group: str, *, lock: bool = False) -> GroupPolicy:
     group = normalize_group(group)
     policy = db.query(GroupPolicy).filter_by(group_name=group).first()
     if policy is None:
+        if settings.deployment_mode in {"production", "showcase"} and not lock:
+            return GroupPolicy(group_name=group, settings=PolicySettings().model_dump(), rules=deepcopy(DEFAULT_RULES))
         db.execute(insert(GroupPolicy).values(group_name=group,
             settings=PolicySettings().model_dump(), rules=deepcopy(DEFAULT_RULES))
             .on_conflict_do_nothing(index_elements=[GroupPolicy.group_name]))
@@ -35,5 +32,15 @@ def get_policy(db: Session, group: str, *, lock: bool = False) -> GroupPolicy:
     return query.one()
 
 
-def policy_dict(policy):
-    return {"group_name": policy.group_name, "settings": policy.settings, "rules": policy.rules}
+def revision(value: dict) -> str:
+    return sha256(dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def verify_revision(value: dict, expected: str | None) -> None:
+    if expected is not None and expected != f'"{revision(value)}"':
+        raise AuditError("policy_changed", "Настройки уже изменились в другой вкладке или у коллеги.", 412)
+
+
+def policy_dict(policy: GroupPolicy) -> dict:
+    return {"group_name": policy.group_name, "settings": policy.settings, "rules": policy.rules,
+            "settings_revision": revision(policy.settings)}

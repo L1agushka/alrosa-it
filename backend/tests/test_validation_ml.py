@@ -30,10 +30,9 @@ def test_ml_fallback_does_not_claim_model_metrics():
     assert result["feature_importances"] == []
 
 
-def test_unavailable_llm_does_not_reject_unknown_software(monkeypatch):
-    from app.services.nlp_matcher import QwenEnterpriseClassifier
-    matcher = QwenEnterpriseClassifier()
-    monkeypatch.setattr(matcher, "query_qwen_discovery", lambda _: {"available": False})
+def test_local_dictionary_does_not_claim_to_recognize_unknown_software():
+    from app.services.nlp_matcher import SoftwareMatcher
+    matcher = SoftwareMatcher()
     result = matcher.match("xyz-unique-test-package")
     assert result["is_software"] is None
     assert result["status"] == "manual_check"

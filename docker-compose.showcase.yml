@@ -1,0 +1,43 @@
+name: alrosa-showcase
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: showcase
+      POSTGRES_PASSWORD: ${SHOWCASE_DB_PASSWORD:?Set a separate URL-safe SHOWCASE_DB_PASSWORD}
+      POSTGRES_DB: showcase
+    volumes:
+      - showcase_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, showcase, -d, showcase]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      DEPLOYMENT_MODE: showcase
+      SECRET_KEY: ${SHOWCASE_SECRET_KEY:?Set a separate SHOWCASE_SECRET_KEY}
+      DATABASE_URL: postgresql+psycopg://showcase:${SHOWCASE_DB_PASSWORD:?Set SHOWCASE_DB_PASSWORD}@db:5432/showcase
+      SHOWCASE_GUEST_LIMIT: ${SHOWCASE_GUEST_LIMIT:-200}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8000/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${SHOWCASE_BIND:-127.0.0.1}:${SHOWCASE_PORT:-8088}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  showcase_data:

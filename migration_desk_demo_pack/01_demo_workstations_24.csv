@@ -1,0 +1,25 @@
+﻿workstation_id,department,user_fullname,current_os,cpu_cores,ram_gb,disk_gb,installed_software
+OFF-001,Демо: офис,Иванова Анна,Windows 10 Pro,4,8,256,Р-7 Офис;Яндекс Браузер;7-Zip
+OFF-002,Демо: офис,Петров Иван,Windows 10 Pro,4,2,256,Microsoft Office 2019;Microsoft Outlook;Mozilla Firefox
+OFF-003,Демо: офис,Смирнова Елена,Windows 11 Pro,8,16,512,DemoCAD;LibreOffice
+OFF-004,Демо: офис,Кузнецов Павел,Windows 10 Pro,4,8,256,UnknownOfficeSuite
+OFF-005,Демо: офис,Соколова Мария,Windows 10 Pro,4,8,256,
+OFF-006,Демо: офис,Васильев Олег,Windows 10 Pro,2,8,20,МойОфис Стандартный;Яндекс Браузер
+ACC-001,Демо: бухгалтерия,Орлова Наталья,Windows 10 Pro,4,8,256,1С:Предприятие 8.3;КриптоПро CSP;7-Zip
+ACC-002,Демо: бухгалтерия,Фёдоров Алексей,Windows 11 Pro,8,16,512,Microsoft Office 2019;1С:Предприятие 8.3
+ACC-003,Демо: бухгалтерия,Морозова Ирина,Windows 10 Pro,4,8,256,DemoPay;1С:Предприятие 8.3
+ACC-004,Демо: бухгалтерия,Волков Дмитрий,Windows 10 Pro,2,8,20,SAP GUI;КриптоПро CSP
+ACC-005,Демо: бухгалтерия,Алексеева Ольга,Windows 10 Pro,4,8,256,DemoBankConnector
+ACC-006,Демо: бухгалтерия,Лебедев Артём,Windows 10 Pro,1,2,30,1С:Предприятие 8.3
+ENG-001,Демо: инженеры,Николаев Сергей,Windows 11 Pro,8,32,1024,AutoCAD;КОМПАС-3D
+ENG-002,Демо: инженеры,Зайцева Дарья,Windows 10 Pro,8,16,512,SolidWorks;Adobe Acrobat Reader
+ENG-003,Демо: инженеры,Павлов Михаил,Windows 10 Pro,8,16,512,DemoCAD;7-Zip
+ENG-004,Демо: инженеры,Григорьев Роман,Windows 10 Pro,4,8,256,UnknownCAD;Mozilla Firefox
+ENG-005,Демо: инженеры,Егорова Татьяна,Windows 10 Pro,4,2,256,КОМПАС-3D
+ENG-006,Демо: инженеры,Андреев Максим,Windows 11 Pro,8,32,20,nanoCAD;Яндекс Браузер
+SEC-001,Демо: ИБ,Романов Кирилл,Windows 10 Pro,4,8,256,AnyDesk;КриптоПро CSP
+SEC-002,Демо: ИБ,Борисова Полина,Windows 10 Pro,4,8,256,uTorrent;Kaspersky Endpoint Security
+SEC-003,Демо: ИБ,Гусев Артём,Windows 11 Pro,8,16,512,VipNet Client;Dr.Web;7-Zip
+SEC-004,Демо: ИБ,Крылова Вера,Windows 10 Pro,4,8,256,DemoVPN;Mozilla Firefox
+SEC-005,Демо: ИБ,Макаров Илья,Windows 10 Pro,4,8,256,КриптоПро CSP;Chromium-GOST
+SEC-006,Демо: ИБ,Фомина Екатерина,Windows 10 Pro,2,4,20,UnknownSecurityAgent

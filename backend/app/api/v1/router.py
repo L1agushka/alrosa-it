@@ -4,9 +4,11 @@
 from fastapi import APIRouter
 
 from . import catalog, audit, stats, rules, auth, admin, criteria
+from . import assistant
 
 
 api_router = APIRouter(prefix="/api/v1")
+api_router.include_router(assistant.router, prefix="/assistant", tags=["assistant"])
 
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(catalog.router, prefix="/catalog", tags=["catalog"])

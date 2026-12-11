@@ -36,7 +36,9 @@ def main():
         res = client.post("/api/v1/audit/upload",files={"file":(filename,data,"text/csv")})
         res.raise_for_status()
         report = res.json()
-        assert [w["wave"] for w in report["workstations"][:6]] == [1,3,2,2,3,1], report
+        assert [w["wave"] for w in report["workstations"][:6]] == [1, 3, 2, 2, 3, 2], report
+        assert any("Проверить и подготовить замену" in reason
+                   for reason in report["workstations"][5]["blocking_software"]), report
         history = client.get(f'/api/v1/audit/history/{report["id"]}')
         history.raise_for_status()
         assert history.json()["workstations"][0]["installed_software"] == ["DemoCAD"]

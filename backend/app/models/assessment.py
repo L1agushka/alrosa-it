@@ -26,6 +26,10 @@ class Assessment(Base):
         cascade="all, delete-orphan",
     )
 
+    @property
+    def target_os_name(self) -> str:
+        return self.target_os.name
+
 
 class AssessmentBlocker(Base):
     __tablename__ = "assessment_blockers"

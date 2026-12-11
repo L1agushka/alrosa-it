@@ -1,0 +1,4 @@
+pattern;software_name;category;status;alternative;note;weight;severity
+democad;DemoCAD;Инженерное ПО;blocker;nanoCAD;Проверить совместимость чертежей перед заменой;100;blocker
+demopay;DemoPay;Бухгалтерия;manual_check;Веб-версия;Проверить обмен с банком и электронную подпись;40;warning
+libreoffice;LibreOffice;Офисное ПО;native_ready;LibreOffice;Проверить рабочие шаблоны и макросы;0;info

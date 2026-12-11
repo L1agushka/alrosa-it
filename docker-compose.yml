@@ -4,7 +4,7 @@ services:
     container_name: alrosa_audit_db
     environment:
       POSTGRES_USER: audit_user
-      POSTGRES_PASSWORD: audit_password
+      POSTGRES_PASSWORD: ${ALROSA_DB_PASSWORD:-audit_password}
       POSTGRES_DB: alrosa_audit
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -23,8 +23,12 @@ services:
     build:
       context: ./backend
     container_name: alrosa_audit_backend
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://audit_user:audit_password@db:5432/alrosa_audit
+      DEPLOYMENT_MODE: ${ALROSA_MODE:-demo}
+      DATABASE_URL: postgresql+psycopg://audit_user:${ALROSA_DB_PASSWORD:-audit_password}@db:5432/alrosa_audit
     depends_on:
       db:
         condition: service_healthy
@@ -47,7 +51,7 @@ services:
     container_name: alrosa_audit_frontend
     # Наружу смотрит ТОЛЬКО один стандартный HTTP-порт
     ports:
-      - "80:80"
+      - "127.0.0.1:80:80"
     depends_on:
       backend:
         condition: service_healthy

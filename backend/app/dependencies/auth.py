@@ -3,43 +3,40 @@
 """
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi import Depends, HTTPException, Request, status
 from jose import JWTError
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
-from ..core.security import decode_token
+from ..core.security import session_claims
 from ..models import User, UserRole
 
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token")
-
 
 def get_current_user(
-    token: Annotated[str, Depends(oauth2_scheme)],
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
 ) -> User:
+    token = request.cookies.get("access_token")
+
     credentials_exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Не удалось проверить токен",
-        headers={"WWW-Authenticate": "Bearer"},
     )
+
+    if not token:
+        raise credentials_exc
+
     try:
-        payload = decode_token(token)
+        user_id, version = session_claims(token, "access")
     except JWTError:
+        raise credentials_exc from None
+
+    user = db.get(User, user_id)
+
+    if user is None or not user.is_active or user.auth_version != version:
         raise credentials_exc
 
-    if payload.get("type") != "access":
-        raise credentials_exc
-
-    user_id = payload.get("sub")
-    if user_id is None:
-        raise credentials_exc
-
-    user = db.query(User).filter(User.id == int(user_id)).first()
-    if user is None or not user.is_active:
-        raise credentials_exc
     return user
 
 

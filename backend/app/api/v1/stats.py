@@ -26,16 +26,20 @@ from ...schemas import (
     DashboardSummary,
 )
 from ...services.ml_service import ml_risk_service
+from ...repositories.audit import audit_readable_by
 
 
 router = APIRouter()
 
 
-def _resolve_session(db: Session, session_id: int | None) -> AuditSession:
+def _resolve_session(db: Session, session_id: int | None, current: User) -> AuditSession:
+    query = db.query(AuditSession)
+    if current.role.value != 'admin':
+        query = query.filter(audit_readable_by(current.id))
     if session_id is not None:
-        session = db.query(AuditSession).filter_by(id=session_id).first()
+        session = query.filter_by(id=session_id).first()
     else:
-        session = db.query(AuditSession).order_by(AuditSession.created_at.desc()).first()
+        session = query.order_by(AuditSession.created_at.desc()).first()
     if not session:
         raise HTTPException(status_code=404, detail="Сессия аудита не найдена")
     return session
@@ -43,11 +47,11 @@ def _resolve_session(db: Session, session_id: int | None) -> AuditSession:
 
 @router.get("/summary", response_model=DashboardSummary, summary="Сводка по последнему аудиту")
 def get_dashboard_summary(
-    _: Annotated[User, Depends(require_viewer)],
+    current: Annotated[User, Depends(require_viewer)],
     session_id: int | None = Query(None),
     db: Session = Depends(get_db),
 ):
-    session = _resolve_session(db, session_id)
+    session = _resolve_session(db, session_id, current)
 
     status_rows = (
         db.query(Assessment.status, func.count(Assessment.id))
@@ -87,11 +91,11 @@ def get_dashboard_summary(
 
 @router.get("/by-department", response_model=list[CountByKey], summary="Количество АРМ по отделам")
 def get_by_department(
-    _: Annotated[User, Depends(require_viewer)],
+    current: Annotated[User, Depends(require_viewer)],
     session_id: int | None = Query(None),
     db: Session = Depends(get_db),
 ):
-    session = _resolve_session(db, session_id)
+    session = _resolve_session(db, session_id, current)
     rows = (
         db.query(Workstation.department, func.count(Workstation.id))
         .filter(Workstation.audit_session_id == session.id)
@@ -104,12 +108,12 @@ def get_by_department(
 
 @router.get("/blockers", response_model=BlockersStats, summary="Топ блокирующего ПО")
 def get_blockers_stats(
-    _: Annotated[User, Depends(require_viewer)],
+    current: Annotated[User, Depends(require_viewer)],
     session_id: int | None = Query(None),
     limit: int = Query(10, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    session = _resolve_session(db, session_id)
+    session = _resolve_session(db, session_id, current)
     name = func.coalesce(Software.name, AssessmentBlocker.message)
     rows = (
         db.query(name, func.count(AssessmentBlocker.id))
@@ -139,11 +143,11 @@ def get_blockers_stats(
 
 @router.get("/waves", response_model=list[WaveDistribution], summary="Распределение по волнам")
 def get_waves_distribution(
-    _: Annotated[User, Depends(require_viewer)],
+    current: Annotated[User, Depends(require_viewer)],
     session_id: int | None = Query(None),
     db: Session = Depends(get_db),
 ):
-    session = _resolve_session(db, session_id)
+    session = _resolve_session(db, session_id, current)
     rows = (
         db.query(Assessment.wave, Assessment.status, func.count(Assessment.id))
         .join(Workstation, Assessment.workstation_id == Workstation.id)
@@ -163,8 +167,8 @@ class MLScenario(BaseModel):
     compatible_crypto: bool = False
 
 
-def _ml_workstations(db, session_id):
-    session = _resolve_session(db, session_id)
+def _ml_workstations(db, session_id, current):
+    session = _resolve_session(db, session_id, current)
     return db.query(Workstation).options(
         selectinload(Workstation.assessment).selectinload(Assessment.blockers),
         selectinload(Workstation.software),
@@ -173,18 +177,18 @@ def _ml_workstations(db, session_id):
 
 @router.get("/ml-risk", summary="Прогноз ML по выбранному аудиту")
 def get_ml_risk_stats(
-    _: Annotated[User, Depends(require_viewer)],
+    current: Annotated[User, Depends(require_viewer)],
     session_id: int | None = Query(None),
     db: Session = Depends(get_db),
 ):
-    return ml_risk_service.predict_risk(_ml_workstations(db, session_id))
+    return ml_risk_service.predict_risk(_ml_workstations(db, session_id, current))
 
 
 @router.post("/ml-risk/simulate", summary="Сценарный расчёт без изменения аудита")
 def simulate_ml_risk(
     options: MLScenario,
-    _: Annotated[User, Depends(require_viewer)],
+    current: Annotated[User, Depends(require_viewer)],
     session_id: int | None = Query(None),
     db: Session = Depends(get_db),
 ):
-    return ml_risk_service.predict_risk(_ml_workstations(db, session_id), options.model_dump())
+    return ml_risk_service.predict_risk(_ml_workstations(db, session_id, current), options.model_dump())

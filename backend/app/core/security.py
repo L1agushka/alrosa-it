@@ -23,7 +23,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 # ─────────────── JWT ───────────────
-def create_access_token(subject: str | int, extra: dict | None = None) -> str:
+def create_access_token(subject: int, auth_version: int) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.access_token_expire_minutes
     )
@@ -31,18 +31,18 @@ def create_access_token(subject: str | int, extra: dict | None = None) -> str:
         "sub": str(subject),
         "exp": expire,
         "type": "access",
+        "ver": auth_version,
     }
-    if extra:
-        payload.update(extra)
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
 
-def create_refresh_token(subject: str | int) -> str:
+def create_refresh_token(subject: int, auth_version: int) -> str:
     expire = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
     payload = {
         "sub": str(subject),
         "exp": expire,
         "type": "refresh",
+        "ver": auth_version,
     }
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
@@ -50,3 +50,17 @@ def create_refresh_token(subject: str | int) -> str:
 def decode_token(token: str) -> dict:
     """Декодирует JWT. Бросает JWTError при невалидности."""
     return jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
+
+
+def session_claims(token: str, token_type: str) -> tuple[int, int]:
+    payload = decode_token(token)
+    if payload.get("type") != token_type:
+        raise JWTError("Unexpected token type")
+    subject = payload.get("sub")
+    version = payload.get("ver", 0)
+    if not isinstance(subject, str) or not subject.isascii() or not subject.isdecimal() or len(subject) > 10:
+        raise JWTError("Invalid subject")
+    user_id = int(subject)
+    if not 0 < user_id <= 2_147_483_647 or type(version) is not int or version < 0:
+        raise JWTError("Invalid session")
+    return user_id, version

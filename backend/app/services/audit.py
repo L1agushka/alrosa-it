@@ -1,0 +1,204 @@
+"""Audit use cases: orchestration and transaction boundary, without SQL or HTTP."""
+
+from dataclasses import dataclass
+
+from ..domain.audit import CURRENT_RULES_VERSION, Evaluation, InventoryItem, evaluate
+from ..domain.errors import AuditError
+from ..repositories.audit import AuditUnitOfWork
+from ..schemas.audit import (
+    AuditAccessEventRead,
+    AuditGrantRead,
+    AuditSessionListItem,
+    AuditSessionRead,
+    AuditSessionSummary,
+    AuditUploadResponse,
+    WorkstationUploadResult,
+)
+from ..schemas.audit_comparison import AuditComparison, ComparisonFilter
+from .audit_comparison import compare_audits
+from .parser import ParserError, parse_audit_file
+
+MAX_FILE_BYTES = 10 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class ImportAudit:
+    contents: bytes
+    filename: str
+    target_os: str
+    creator_id: int | None
+
+
+def parse_inventory(command: ImportAudit) -> tuple[InventoryItem, ...]:
+    if len(command.contents) > MAX_FILE_BYTES:
+        raise AuditError("file_too_large", "Лимит файла аудита: 10 МиБ", 413)
+    validate_upload_filename(command.filename)
+    try:
+        frame = parse_audit_file(command.contents, command.filename)
+    except ParserError as exc:
+        raise AuditError("invalid_inventory", str(exc)) from exc
+    for column, limit in (("user_fullname", 255), ("current_os", 100)):
+        frame[column] = (
+            frame[column].astype("string").fillna("").str.strip() if column in frame else ""
+        )
+        invalid = frame[column].str.len() > limit
+        if invalid.any():
+            line = int(invalid.to_numpy().nonzero()[0][0]) + 2
+            raise AuditError(
+                "invalid_inventory",
+                f"{column}: не больше {limit} символов (строка {line})",
+            )
+    frame["installed_software"] = frame["installed_software"].astype("string").fillna("")
+    return tuple(
+        InventoryItem(
+            workstation_id=str(row.workstation_id),
+            department=str(row.department),
+            ram_gb=int(row.ram_gb),
+            cpu_cores=int(row.cpu_cores),
+            disk_gb=int(row.disk_gb),
+            installed_software=tuple(
+                dict.fromkeys(
+                    s.strip() for s in row.installed_software.split(";") if s.strip()
+                )
+            ),
+            user_fullname=row.user_fullname or None,
+            current_os=row.current_os or None,
+        )
+        for row in frame.itertuples(index=False)
+    )
+
+
+def validate_upload_filename(filename: str) -> None:
+    if not filename:
+        raise AuditError("invalid_filename", "Не указано имя файла")
+
+    if len(filename) > 255:
+        raise AuditError("invalid_filename", "Слишком длинное имя файла")
+
+    if filename in {".", ".."}:
+        raise AuditError("invalid_filename", "Недопустимое имя файла")
+
+    if "/" in filename or "\\" in filename:
+        raise AuditError("invalid_filename", "Путь к файлу недопустим")
+
+    if any(ord(char) < 32 or ord(char) == 127 for char in filename):
+        raise AuditError("invalid_filename", "Имя файла содержит недопустимые символы")
+
+def upload_projection(result: Evaluation) -> WorkstationUploadResult:
+    item = result.item
+    return WorkstationUploadResult(
+        workstation_id=item.workstation_id,
+        department=item.department,
+        user_fullname=item.user_fullname,
+        status=result.status,
+        wave=result.wave,
+        score=result.score,
+        hardware_issues=list(result.hardware_issues),
+        installed_software=list(item.installed_software),
+        blocking_software=[
+            issue.description()
+            for issue in result.software_issues
+        ],
+    )
+
+
+class AuditService:
+    def __init__(self, uow: AuditUnitOfWork):
+        self.uow = uow
+
+    def grants(self, audit_id: int, owner_id: int | None) -> list[AuditGrantRead]:
+        self.uow.audits.managed(audit_id, owner_id)
+        return self.uow.audits.grants(audit_id)
+
+    def access_events(self, audit_id: int, owner_id: int | None) -> list[AuditAccessEventRead]:
+        self.uow.audits.managed(audit_id, owner_id)
+        return self.uow.audits.access_events(audit_id)
+
+    def grant_read(self, audit_id: int, actor_id: int, *, admin: bool, email: str) -> AuditGrantRead:
+        with self.uow:
+            audit = self.uow.audits.managed(audit_id, None if admin else actor_id, lock=True)
+            recipient = self.uow.audits.active_recipient(email)
+            if recipient.id == audit.created_by or recipient.role.value == "admin":
+                raise AuditError("already_has_access", "У этого пользователя уже есть доступ к проверке", 409)
+            return self.uow.audits.grant(audit_id, recipient, actor_id)
+
+    def revoke_read(self, audit_id: int, actor_id: int, user_id: int, *, admin: bool) -> None:
+        with self.uow:
+            self.uow.audits.managed(audit_id, None if admin else actor_id, lock=True)
+            self.uow.audits.revoke(audit_id, user_id, actor_id)
+
+    def import_audit(self, command: ImportAudit) -> AuditUploadResponse:
+        items = parse_inventory(command)
+        with self.uow:
+            return self.stage_import(command, items)
+
+    def stage_import(self, command: ImportAudit, items: tuple[InventoryItem, ...], *, source_audit_id: int | None = None) -> AuditUploadResponse:
+        """Stage inside a caller-owned transaction when composing use cases."""
+        context = self.uow.audits.load_context(
+            command.target_os, {item.department for item in items}
+        )
+        results = tuple(
+            evaluate(
+                item,
+                context.group_targets[item.department],
+                context.policies[item.department],
+                context.catalogs[context.group_targets[item.department].id],
+            )
+            for item in items
+        )
+        summary = AuditSessionSummary(
+            total=len(results),
+            ready=sum(r.status == "ready" for r in results),
+            upgrade_required=sum(r.status == "upgrade_required" for r in results),
+            blocked=sum(r.status == "blocked" for r in results),
+            waves={
+                f"wave_{wave}": sum(r.wave == wave for r in results)
+                for wave in (1, 2, 3)
+            },
+        )
+        audit = self.uow.audits.save(
+            command.filename, command.creator_id, context, results, summary, source_audit_id
+        )
+        # Validate and detach before commit: projection failures must roll back.
+        response = AuditUploadResponse(
+            id=audit.id,
+            session_id=audit.id,
+            filename=audit.filename,
+            target_os=context.target.name,
+            created_at=audit.created_at,
+            summary=summary,
+            rules_version=CURRENT_RULES_VERSION,
+            workstations=[upload_projection(r) for r in results],
+        )
+        return response
+
+    def recheck(self, audit_id: int, creator_id: int, *, admin: bool, target_os: str | None) -> AuditUploadResponse:
+        with self.uow:
+            source = self.get(audit_id, None if admin else creator_id)
+            if not source.workstations:
+                raise AuditError("empty_inventory", "В исходном реестре нет рабочих мест", 422)
+            items = tuple(InventoryItem(
+                row.workstation_ext_id, row.department or "Общий", row.ram_gb, row.cpu_cores,
+                row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os,
+            ) for row in source.workstations)
+            command = ImportAudit(b"", source.filename, target_os or source.target_os_name, creator_id)
+            return self.stage_import(command, items, source_audit_id=source.id)
+
+    def latest(self, owner_id: int | None = None) -> AuditSessionRead | None:
+        return self.uow.audits.read(owner_id=owner_id, include_shared=True)
+
+    def compare(self, audit_id: int, owner_id: int | None, *, kind: ComparisonFilter, search: str, offset: int, limit: int) -> AuditComparison:
+        audit = self.get(audit_id, owner_id, include_shared=True)
+        if audit.source_audit_id is None:
+            raise AuditError("comparison_unavailable", "У этой проверки нет исходного результата", 404)
+        source = self.get(audit.source_audit_id, owner_id, include_shared=True)
+        return compare_audits(audit, source, kind=kind, search=search, offset=offset, limit=limit)
+
+    def history(self, owner_id: int | None = None) -> list[AuditSessionListItem]:
+        return self.uow.audits.history(owner_id, include_shared=True)
+
+    def get(self, session_id: int, owner_id: int | None = None, *, include_shared: bool = False) -> AuditSessionRead:
+        result = self.uow.audits.read(session_id, owner_id=owner_id, include_shared=include_shared)
+        if result is None:
+            raise AuditError("audit_not_found", "Сессия аудита не найдена", 404)
+        return result

@@ -1,0 +1,22 @@
+[
+  {
+    "pattern": "demovpn",
+    "software_name": "DemoVPN",
+    "category": "Сетевое ПО",
+    "status": "non_target",
+    "alternative": "Не переносить без согласования ИБ",
+    "note": "Учебный пример ПО вне области стандартной миграции.",
+    "weight": 20,
+    "severity": "warning"
+  },
+  {
+    "pattern": "legacyagent",
+    "software_name": "LegacyAgent",
+    "category": "Средства защиты",
+    "status": "alternative_available",
+    "alternative": "Согласованный отечественный агент защиты",
+    "note": "Проверить совместимость с политиками и сервером управления.",
+    "weight": 30,
+    "severity": "warning"
+  }
+]

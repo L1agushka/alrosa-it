@@ -1,0 +1,15 @@
+services:
+  backend:
+    environment:
+      DEPLOYMENT_MODE: production
+    ports: !reset []
+
+  frontend:
+    networks:
+      - edge_net
+
+networks:
+  internal_net:
+    internal: true
+  edge_net:
+    driver: bridge

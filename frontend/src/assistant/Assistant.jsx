@@ -1,0 +1,320 @@
+import { useEffect, useRef, useState } from 'react';
+import { apiFetch } from '../api';
+import Icon from '../Icon';
+import InventoryPanel from './InventoryPanel';
+import ChangeProposal from './ChangeProposal';
+import ConditionsPanel from './ConditionsPanel';
+import TurnSources from './TurnSources';
+import MaterialsPanel from './MaterialsPanel';
+// Reused from Sinoniks workspace/file-drop.mjs (b879241).
+import { registerFileDrop } from './file-drop.mjs';
+import { request, diagramAuth } from './client';
+import { randomId } from './requestId';
+import MapEvidence from './MapEvidence';
+import PlanProposal from './PlanProposal';
+import { DiagramViewer } from './DiagramViewer';
+import { draftKey, readDraft, saveDraft as writeDraft, removeDraft } from './clarificationDraft';
+
+const suggestions = [
+  ['Переход подразделения', 'Помоги подготовить переход бухгалтерии на отечественную ОС и офис. Сначала уточни условия и покажи схему.'],
+  ['Проверка программ', 'Помоги разобраться, какие программы и рабочие сценарии нужно проверить перед переходом.'],
+  ['План и зависимости', 'Составим план миграции отдела: какие сведения нужны, какие проверки выполнить и в каком порядке?'],
+];
+const emptyDraft = () => ({ values: {}, selected: {}, unknowns: {}, other: {}, freeText: {} });
+
+function Questions({ questions, owner, chat, revision, onSend, busy }) {
+  const key = draftKey(String(owner), chat, 'migration', revision);
+  const [draft, setDraft] = useState(() => readDraft(key) || emptyDraft());
+  useEffect(() => { writeDraft(key, draft); }, [draft, key]);
+  const update = (type, path, value) => setDraft(old => ({ ...old, [type]: { ...old[type], [path]: value } }));
+  const answered = questions.some(q => draft.selected['/' + q.id]?.length || draft.freeText['/' + q.id]?.trim() || draft.unknowns['/' + q.id]);
+  const [formError, setFormError] = useState('');
+  const submit = async event => {
+    event.preventDefault();
+    const entries = questions.flatMap(q => {
+      const path = '/' + q.id;
+      const reply = draft.unknowns[path] ? 'Пока не знаю' : [draft.selected[path]?.join(', '), draft.freeText[path]?.trim()].filter(Boolean).join('. ');
+      return reply ? [[q,reply]] : [];
+    });
+    if (entries.some(([,reply])=>reply.length>1500)) {setFormError('Для одного ответа доступно до 1500 символов.');return;}
+    const text = entries.length ? `Ответы на уточнения:\n\n${entries.map(([question,reply])=>`${question.text}\n${reply}`).join('\n\n')}` : '';
+    if (text.length > 6000) { setFormError('Ответы слишком длинные. Сократите свободные поля и отправьте форму ещё раз.'); return; }
+    const answers = Object.fromEntries(entries.map(([question,reply])=>[question.id,reply]));
+    if (text && await onSend(text,{turn_id:revision,answers})) removeDraft(key);
+  };
+  return <form className="clarifications" onSubmit={submit}>
+    <p className="muted">Можно выбрать несколько вариантов или ответить своими словами.</p>
+    {questions.map(q => {
+      const path = '/' + q.id;
+      return <fieldset key={q.id}><legend>{q.text}</legend>
+        <div className="question-options">{q.options.map(option => <label key={option}><input type="checkbox" checked={draft.selected[path]?.includes(option) || false} onChange={e => update('selected', path, e.target.checked ? [...(draft.selected[path] || []), option] : (draft.selected[path] || []).filter(item => item !== option))}/><span>{option}</span></label>)}</div>
+        <label className="answer-label" htmlFor={`answer-${q.id}`}>Ваш ответ</label><textarea id={`answer-${q.id}`} rows={2} value={draft.freeText[path] || ''} onChange={e => update('freeText', path, e.target.value)} placeholder="Добавить условия…" maxLength={1500}/>
+        <label className="unknown-option"><input type="checkbox" checked={draft.unknowns[path] || false} onChange={e => update('unknowns', path, e.target.checked)}/>Пока не знаю</label>
+      </fieldset>;
+    })}
+    {formError && <p className="inline-error" role="alert">{formError}</p>}
+    <button className="primary-btn" disabled={!answered || busy}>Отправить ответы<Icon name="arrow"/></button>
+  </form>;
+}
+
+export default function Assistant({ owner, onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading, showcase }) {
+  const [status, setStatus] = useState(null);
+  const [chats, setChats] = useState([]);
+  const [active, setActive] = useState(null);
+  const [turns, setTurns] = useState([]);
+  const [draft, setDraft] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState('');
+  const [mapSelection, setMapSelection] = useState(null);
+  const [mobileView, setMobileView] = useState('dialogue');
+  const [draftAuditId, setDraftAuditId] = useState(null);
+  const [auditToAttach, setAuditToAttach] = useState('');
+  const [attaching, setAttaching] = useState(false);
+  const [planRefresh, setPlanRefresh] = useState(0);
+  const [context, setContext] = useState(null);
+  const [register, setRegister] = useState({audit_id:null,rows:[]});
+  const [sideView, setSideView] = useState('inventory');
+  const [planView, setPlanView] = useState('steps');
+  const [transferTurn, setTransferTurn] = useState(null);
+  const [dragging, setDragging] = useState(false);
+  const abort = useRef(null);
+  const bottom = useRef(null);
+  const composer = useRef(null);
+  const activeRef = useRef(null);
+  const workspace = useRef(null);
+  const selectedChat = chats.find(chat => chat.id === active);
+  const diagrams = turns.filter(turn => turn.response?.diagram);
+  const selectedRevision = diagrams.find(turn => turn.id === revision) || diagrams.at(-1);
+  const mapWorkstation = mapSelection?.turnId === selectedRevision?.id ? mapSelection?.workstation : undefined;
+  const latestAnswer = turns.findLast(turn => turn.response);
+  const newChatAudit = draftAuditId ?? (showcase ? currentSessionId : null);
+  const attachedAudit = active ? selectedChat?.audit_session_id ?? null : newChatAudit;
+  const useRegistryModel = Boolean(attachedAudit && status?.registry_model_access && status?.registry_model_available);
+  const transfer = transferTurn?.base_audit_id === attachedAudit && turns.some(turn=>turn.id===transferTurn.id) ? transferTurn.condition_suggestions : null;
+  const hasSide = Boolean(active || selectedRevision || register.rows.length);
+  const storageKey = `alrosa-conversation:${owner}`;
+
+  const loadRegister = async id => { const data = await request(`/conversations/${id}/inventory`); if(activeRef.current === id) setRegister(data); };
+  const open = async id => {
+    setError(''); setLoading(true); activeRef.current = id;
+    try {
+      const data = await request(`/conversations/${id}`);
+      if (activeRef.current !== id) return;
+      setActive(id); setTurns(data.turns); setContext(data.audit_context);
+      void loadRegister(id).catch(failure => setError(failure.message));
+      setChats(old => old.map(chat => chat.id === id ? data.conversation : chat));
+      sessionStorage.setItem(storageKey, id); setRevision('');
+    } catch (failure) { if(activeRef.current === id) setError(failure.message); }
+    finally { if(activeRef.current === id) setLoading(false); }
+  };
+
+  useEffect(() => {
+    let live = true;
+    Promise.all([request('/status'), request('/conversations')]).then(([connection, list]) => {
+      if (!live) return;
+      setStatus(connection); setChats(list);
+      const saved = sessionStorage.getItem(storageKey);
+      if (saved && list.some(chat => chat.id === saved)) void open(saved);
+      else setLoading(false);
+    }).catch(failure => { if (live) { setError(failure.message); setLoading(false); } });
+    return () => { live = false; abort.current?.abort(); };
+  }, [owner]);
+
+  useEffect(() => {
+    if (active) return;
+    if (!newChatAudit) {setRegister({audit_id:null,rows:[]});return;}
+    const controller = new AbortController();
+    apiFetch(`/api/v1/audit/history/${newChatAudit}`,{signal:controller.signal}).then(async response=>{
+      if(!response.ok)throw new Error('Не удалось открыть выбранную проверку');
+      const audit=await response.json();
+      if(!controller.signal.aborted)setRegister({audit_id:audit.id,rows:audit.workstations.map(row=>({...row,workstation_id:row.workstation_ext_id,installed_software:row.installed_software || []}))});
+    }).catch(failure=>{if(!controller.signal.aborted)setError(failure.message);});
+    return ()=>controller.abort();
+  }, [active, newChatAudit]);
+
+  const connectAudit = async (auditId, existingChatId = active) => {
+    setError(''); setAttaching(true);
+    try {
+      if (existingChatId) {
+        await request(`/conversations/${existingChatId}/audit`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_base_audit_id:auditId})});
+        await open(existingChatId);
+      } else {setRegister({audit_id:null,rows:[]});setDraftAuditId(auditId);}
+      setAuditToAttach('');
+    } catch(failure) {setError(failure.message);}
+    finally {setAttaching(false);}
+  };
+
+  const handleUpload = async file => {
+    if (!file || busy || uploading || attaching || !canEdit) return;
+    if (!/\.(csv|xlsx)$/i.test(file.name)) { setError('Выберите один реестр в формате CSV или XLSX.'); return; }
+    const auditId = await onUpload(file);
+    if (!auditId) return;
+    setSideView('inventory');
+    await connectAudit(auditId);
+  };
+  useEffect(() => registerFileDrop(workspace.current, {
+    onActive: setDragging,
+    isAvailable: () => canEdit && !busy && !uploading && !attaching,
+    onFiles: files => {
+      if (files.length !== 1) { setError('Перетащите один реестр CSV или XLSX.'); return; }
+      void handleUpload(files[0]);
+    },
+  }), [canEdit, busy, uploading, attaching, active, onUpload]);
+  const applied = async id => { await onAuditChanged(id); await open(active); setSideView('inventory'); };
+
+  useEffect(() => {
+    const answer = bottom.current?.parentElement?.querySelector('.clarification-entry')?.closest('.assistant-message');
+    (answer || bottom.current)?.scrollIntoView({ behavior: 'instant', block: answer ? 'start' : 'end' });
+  }, [turns, busy]);
+
+  useEffect(() => {
+    if (!active || busy || !turns.some(turn => turn.status === 'pending')) return;
+    const timer = setInterval(async () => {
+      try {
+        const data = await request(`/conversations/${active}`);
+        if (activeRef.current === active) setTurns(data.turns);
+      } catch { /* The next explicit reload exposes errors without discarding the thread. */ }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [active, busy, turns]);
+
+  const fresh = () => {
+    if (busy || attaching) return;
+    activeRef.current = null; setActive(null); setTurns([]); setContext(null); setError('');
+    setRevision(''); setSideView('inventory'); setMobileView('dialogue'); sessionStorage.removeItem(storageKey);
+    setDraftAuditId(null); setAuditToAttach(''); composer.current?.focus();
+  };
+
+  const send = async (text, cloudTask = null, departmentMove = null, clarification = null) => {
+    if (!text.trim() || busy || uploading || attaching || loading || !status?.configured || (showcase && !active && !newChatAudit)) return;
+    setBusy(true); setError(''); if (!cloudTask) setDraft('');
+    const controller = new AbortController(); abort.current = controller;
+    let chatId = active;
+    try {
+      if (!chatId) {
+        const chat = await request('/conversations', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ title: text.trim().slice(0, 80), audit_session_id: newChatAudit }), signal: controller.signal });
+        chatId = chat.id; activeRef.current = chatId;
+        setActive(chatId); setChats(old => [chat, ...old]); sessionStorage.setItem(storageKey, chatId);
+        try {await loadRegister(chatId);} catch(failure) {setError(failure.message);}
+      }
+      const requestId = randomId();
+      const pending = { id: requestId, request_id: requestId, prompt: text, status: 'pending' };
+      setTurns(old => [...old, pending]);
+      const registryModel = useRegistryModel && !cloudTask && !departmentMove;
+      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask, department_move: departmentMove, clarification, registry_model: registryModel }), signal: controller.signal });
+      if (activeRef.current !== chatId) return;
+      setTurns(old => old.map(turn => turn.id === requestId ? result : turn));
+      if (result.status === 'failed') setError('Модель не смогла завершить ответ. Сообщение сохранено; можно повторить запрос.');
+      if (result.response?.diagram) { setRevision(result.id); if (sideView!=='materials' && !selectedRevision) setSideView('plan'); }
+      return result.status === 'succeeded';
+    } catch (failure) {
+      if (failure.name === 'AbortError') setError('Ожидание остановлено. Запрос может ещё завершаться на сервере — обновите диалог.');
+      else { setError(failure.message); if (!cloudTask) setDraft(text); }
+      if (chatId) {
+        try { const data = await request(`/conversations/${chatId}`); if (activeRef.current === chatId) setTurns(data.turns); } catch { /* Keep locally visible input. */ }
+      }
+    } finally { setBusy(false); abort.current = null; }
+  };
+
+  const download = async () => {
+    try {
+      const query = new URLSearchParams({download:'true'});
+      if (mapWorkstation) query.set('workstation', mapWorkstation);
+      const response = await apiFetch(`/api/v1/assistant/conversations/${active}/diagram/${selectedRevision.id}?${query}`);
+      if (!response.ok) throw new Error('Не удалось скачать схему. Попробуйте ещё раз');
+      const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a');
+      link.href = url; link.download = 'migration.drawio'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) { setError(failure.message); }
+  };
+
+  return <div ref={workspace} className={`assistant-workspace ${hasSide ? 'with-diagram' : ''} view-${mobileView}`}>
+    {dragging && <div className="register-drop-hint" role="status">{canEdit && !busy && !uploading ? 'Отпустите один реестр CSV или XLSX' : 'Загрузка сейчас недоступна'}</div>}
+    <div className="dialogue-column">
+      <div className="dialogue-toolbar">
+        <label className="sr-only" htmlFor="conversation">Сохранённый диалог</label>
+        <select id="conversation" value={active || ''} onChange={e => e.target.value ? open(e.target.value) : fresh()} disabled={busy || uploading || attaching}>
+          <option value="">Новый план перехода</option>{chats.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
+        </select>
+        <button className="icon-button" aria-label="Новый диалог" title="Новый диалог" onClick={fresh} disabled={busy || uploading || attaching}><Icon name="plus"/></button>
+        <span className="connection-state">{status ? (useRegistryModel ? 'Модель анализирует реестр' : status.privacy_mode ? 'Режим конфиденциальности' : status.mode === 'local_model' ? 'Модель внутри контура' : 'Офлайн-режим') : 'Подключаем…'}</span>
+      </div>
+      {hasSide && <div className="mobile-workspace-tabs"><button aria-pressed={mobileView === 'dialogue'} onClick={() => setMobileView('dialogue')}>Диалог</button><button aria-pressed={mobileView === 'diagram'} onClick={() => setMobileView('diagram')}>Результаты</button></div>}
+      <div className="dialogue-stream" aria-busy={loading}>
+        {loading ? <div className="chat-skeleton" role="status" aria-label="Загружаем диалоги"><span/><span/><span/></div> : !turns.length && <div className="assistant-empty">
+          <div className="assistant-sign"><Icon name="chat"/></div>
+          <h2>С чего начнём переход?</h2>
+          <p>Расскажите о подразделении и программах. Вместе уточним условия, разберём ограничения и построим схему перехода.</p>
+          <div className="suggestion-list">{suggestions.map(([title, prompt]) => <button key={title} onClick={() => { setDraft(prompt); composer.current?.focus(); }}><span>{title}</span><Icon name="arrow"/></button>)}</div>
+          <p className="start-note">Можно начать без реестра. Оценка рабочих мест появится после его загрузки и проверки.</p>
+        </div>}
+        {turns.map(turn => <div className="dialogue-turn" key={turn.id}>
+          <div className="user-message"><span className="sr-only">Вы:</span>{turn.prompt}</div>
+          {turn.response && <article className="assistant-message"><div className="message-author">Ассистент миграции</div><div className="answer-prose">{turn.response.message}</div>
+            <TurnSources chatId={active} turn={turn}/>
+            {turn.response.actions.length > 0 && <div className="answer-actions"><h3>Следующие действия</h3><ul>{turn.response.actions.map((action, index) => <li key={index}>{action}</li>)}</ul></div>}
+            {turn.response.unknowns.length > 0 && <details className="unknown-details"><summary>Что ещё нужно выяснить · {turn.response.unknowns.length}</summary><ul>{turn.response.unknowns.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
+            {turn.response.changes?.length > 0 && <ChangeProposal chatId={active} turn={turn} canEdit={canEdit} onApplied={applied}/>}
+            {turn.response.questions.length > 0 && latestAnswer?.id === turn.id && <section className="clarification-entry" aria-labelledby={`questions-${turn.id}`}><h3 id={`questions-${turn.id}`}>Уточним условия перехода</h3><Questions key={turn.id} questions={turn.response.questions} owner={owner} chat={active} revision={turn.id} onSend={(text,form)=>send(text,null,null,form)} busy={busy}/></section>}
+            {turn.response.plan_proposal && <PlanProposal chatId={active} turnId={turn.id} canEdit={canEdit}
+              onSaved={() => { setPlanRefresh(n => n + 1); setSideView('plan'); setPlanView('steps'); }}/>}
+            {turn.condition_suggestions && turn.base_audit_id===attachedAudit && <button className="ghost-btn" type="button" onClick={()=>{setTransferTurn(turn);setSideView('plan');setPlanView('steps');setMobileView('diagram');}}>Перенести уточнения в план</button>}
+          </article>}
+          {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt)} disabled={busy}>Повторить запрос</button></div>}
+        </div>)}
+        {(busy || turns.some(turn => turn.status === 'pending')) && <p className="answer-progress" role="status"><span/>Разбираем условия и готовим ответ…</p>}
+        <div ref={bottom}/>
+      </div>
+      <div className="composer-area">
+        {error && <div role="alert" className="inline-error"><p>{error}</p>{active && <button onClick={() => open(active)} disabled={busy}>Обновить диалог</button>}</div>}
+        {useRegistryModel && <p className="context-note">{status.registry_model_external ? 'Запрос будет передан внешней модели вместе с нужными данными этого реестра.' : 'Запрос и данные реестра обрабатывает модель внутри контура.'} Перед применением правок вы увидите изменения.</p>}
+        {!useRegistryModel && status?.mode === 'offline' && <p className="context-note">{status.privacy_mode && "Режим конфиденциальности включён. "}Офлайн доступны схемы, формы уточнений и команды для ОЗУ, диска и числа ядер.</p>}
+        {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
+        <div className="audit-attachment"><Icon name="file"/><span>{attachedAudit ? `Подключён аудит №${attachedAudit}` : 'Реестр не подключён'}</span>
+          {auditSessions.length>0&&<details className="audit-picker">
+            <summary>{attachedAudit?'Сменить проверку':'Выбрать проверку'}</summary>
+            <form onSubmit={event=>{event.preventDefault();const picker=event.currentTarget.closest('details');if(!auditToAttach||busy||uploading||attaching)return;picker.open=false;void connectAudit(Number(auditToAttach));}}>
+              <label>Сохранённая проверка <select aria-label="Сохранённая проверка" value={auditToAttach} onChange={event=>setAuditToAttach(event.target.value)}>
+                <option value="">Выберите реестр</option>{auditSessions.map(audit=><option key={audit.id} value={audit.id} disabled={audit.id===attachedAudit}>№{audit.id} · {audit.filename}{audit.id===currentSessionId?' · выбран в обзоре':''}</option>)}
+              </select></label>
+              <button className="ghost-btn" disabled={!auditToAttach||busy||uploading||attaching}>Подключить проверку</button>
+              {active&&attachedAudit&&<small>Новые ответы будут использовать выбранный реестр.</small>}
+            </form>
+          </details>}
+          {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; void handleUpload(file);}} disabled={busy || uploading || attaching}/></label>}
+          {canEdit && <a href="/templates/workstations.csv" download>Шаблон реестра CSV</a>}
+        </div>
+        {context?.summary && <p className="context-note">По сохранённой проверке: {context.summary.total} мест. Полноту данных и совместимость нужно подтвердить.</p>}
+        <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft); }}>
+          <label className="sr-only" htmlFor="migration-message">Задача миграции</label>
+          <textarea ref={composer} id="migration-message" rows={3} placeholder="Какое подразделение и какие задачи вы хотите перенести?" value={draft} onChange={e => setDraft(e.target.value)} maxLength={6000} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(draft); } }}/>
+          <div className="composer-controls"><span>Ctrl + Enter · отправить</span>{busy ? <button type="button" className="ghost-btn" onClick={() => abort.current?.abort()}>Прекратить ожидание</button> : <button className="send-button" aria-label="Отправить сообщение" disabled={!draft.trim() || !status?.configured || uploading || attaching || loading || (showcase && !active && !newChatAudit)}><Icon name="send"/></button>}</div>
+        </form>
+        <p className="assistant-footnote">Правки реестра применяются после вашего подтверждения. Исходный снимок сохраняется.</p>
+      </div>
+    </div>
+    {hasSide && <aside className="diagram-column" aria-label="Реестр и схема перехода">
+      <div className="result-tabs"><button aria-pressed={sideView === 'plan'} disabled={!active} onClick={() => setSideView('plan')}>План</button><button aria-pressed={sideView === 'inventory'} onClick={() => setSideView('inventory')}>Реестр · {register.rows.length}</button><button aria-pressed={sideView === 'materials'} disabled={!active} onClick={() => setSideView('materials')}>Материалы</button></div>
+      {active && sideView === 'plan' && <div className="plan-view-switch" role="group" aria-label="Режим просмотра плана"><button className="ghost-btn" aria-pressed={planView==='steps'} onClick={()=>setPlanView('steps')}>Шаги и условия</button><button className="ghost-btn" aria-pressed={planView==='map'} disabled={!selectedRevision} onClick={()=>setPlanView('map')}>Схема и цифры</button></div>}
+      {active && <div hidden={sideView !== 'plan' || planView !== 'steps'}><ConditionsPanel key={`${active}:${attachedAudit ?? ''}:${planRefresh}`} owner={owner} chatId={active} auditId={attachedAudit} suggestedSteps={selectedRevision?.response.actions || []} suggestions={transfer} onDismissSuggestions={()=>setTransferTurn(null)}/></div>}
+      {active && sideView==='materials' && <MaterialsPanel key={active} chatId={active} busy={busy} onSearch={query=>{setMobileView('dialogue');void send(`По материалам: ${query}`);}}/>}
+      {sideView === 'inventory' && <InventoryPanel key={register.audit_id || 'empty'} rows={register.rows} auditId={register.audit_id} canEdit={canEdit} canMove={Boolean(active && register.audit_id && !busy)} onMove={move=>{setMobileView('dialogue');return send('Предпросмотр изменения подразделения',null,move);}} onPrompt={text => {setDraft(text);setMobileView('dialogue');composer.current?.focus();}}/>}
+      {sideView === 'plan' && planView==='map' && selectedRevision && <>
+        <div className="diagram-heading"><div><h2>Схема миграции</h2><p>Откройте граф решений или разберите рабочее место. Список мест доступен в ветках листа «Карта миграции».</p></div><button className="ghost-btn" onClick={download}>Скачать draw.io</button></div>
+        <label className="revision-select">Версия схемы<select value={selectedRevision.id} onChange={e => {setMapSelection(null); setRevision(e.target.value);}}>{diagrams.map((turn, index) => <option key={turn.id} value={turn.id}>Версия {index + 1} · {turn.response.diagram.title}</option>)}</select></label>
+        {mapWorkstation && <button type="button" className="ghost-btn" onClick={() => setMapSelection(null)}>Сбросить выбор рабочего места</button>}
+        <DiagramViewer key={selectedRevision.id} auth={diagramAuth} chatId={active} revisionId={selectedRevision.id} workstation={mapWorkstation} onExpired={() => location.reload()}
+          renderEvidence={selectedRevision.base_audit_id ? status => <MapEvidence key={status} chatId={active} turnId={selectedRevision.id} status={status}
+            activeAudit={selectedRevision.base_audit_id === attachedAudit} canEdit={canEdit && !busy}
+            onShowWorkstation={workstation => setMapSelection({turnId: selectedRevision.id, workstation})}
+            onDraft={async message => {
+              if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+              setDraft(message);
+              setMobileView('dialogue');
+              requestAnimationFrame(() => composer.current?.focus());
+            }} /> : undefined}/>
+      </>}
+    </aside>}
+  </div>;
+}

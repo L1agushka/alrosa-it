@@ -29,7 +29,9 @@ export function evaluate(ws, c, customRules = [], compatibility = null) {
   const installed = ws.installed || [];
   let unknown = 0, compatibleCount = 0;
   for (const name of installed) {
-    const matching = customRules.filter(r => r.pattern && name.toLowerCase().includes(r.pattern.toLowerCase()));
+    const matching = customRules.filter(r => r.pattern && (r.status === "native_ready"
+      ? name.toLowerCase() === r.pattern.toLowerCase()
+      : name.toLowerCase().includes(r.pattern.toLowerCase())));
     const local = matching.sort((a,b) => b.pattern.length - a.pattern.length)[0];
     if (local) {
       if (local.status === "native_ready") { compatibleCount++; continue; }
@@ -64,10 +66,8 @@ export function evaluate(ws, c, customRules = [], compatibility = null) {
     criteria:c, blockers, gap, score, status, wave: critical ? "Волна 3" : needsAction ? "Волна 2" : "Волна 1"};
 }
 
-export const template = "workstation_id,department,user_fullname,current_os,cpu_cores,ram_gb,disk_gb,installed_software\nWS-001,Бухгалтерия,Демо,Windows 10 Pro,4,8,120,Google Chrome\n";
-
-export function download(filename, text) {
-  const blob = new Blob(["\uFEFF" + text], {type:"text/csv;charset=utf-8;"});
+export function download(filename, text, type = "text/csv;charset=utf-8") {
+  const blob = new Blob([type.startsWith("application/json") ? text : "\uFEFF" + text], {type});
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = filename; a.click();

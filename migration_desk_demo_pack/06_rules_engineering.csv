@@ -1,0 +1,4 @@
+﻿pattern;software_name;category;status;alternative;note;weight;severity
+democad;DemoCAD;САПР;blocker;nanoCAD или КОМПАС-3D после проверки проектных файлов;Учебный блокер только для группы «Демо: инженеры».;100;blocker
+unknowncad;UnknownCAD;САПР;manual_check;Определить владельца и проверить форматы файлов;Неизвестная САПР требует ручной инвентаризации.;35;warning
+legacycad;LegacyCAD;САПР;alternative;КОМПАС-3D;Учебное правило: требуется пилотная миграция.;30;warning

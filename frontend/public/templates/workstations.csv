@@ -1,0 +1,10 @@
+workstation_id,department,user_fullname,current_os,cpu_cores,ram_gb,disk_gb,installed_software
+OFF-001,Офис,Сотрудник О-01,Windows 10 Pro,4,8,256,LibreOffice;Mozilla Firefox
+OFF-002,Офис,Сотрудник О-02,Windows 11 Pro,6,16,512,LibreOffice;Mozilla Firefox
+OFF-003,Офис,Сотрудник О-03,Windows 10 Pro,2,2,32,LibreOffice
+ACC-001,Бухгалтерия,Сотрудник Б-01,Windows 10 Pro,4,8,256,1С:Предприятие 8;КриптоПро CSP
+ACC-002,Бухгалтерия,Сотрудник Б-02,Windows 11 Pro,6,16,512,Microsoft Office 2021;1С:Предприятие 8
+ACC-003,Бухгалтерия,Сотрудник Б-03,Windows 10 Pro,4,8,128,DemoPay
+ENG-001,Инженеры,Сотрудник И-01,Windows 11 Pro,8,32,1024,AutoCAD;nanoCAD
+ENG-002,Инженеры,Сотрудник И-02,Windows 10 Pro,4,8,256,nanoCAD;Mozilla Firefox
+ENG-003,Инженеры,Сотрудник И-03,Windows 11 Pro,8,16,512,DemoCAD;LibreOffice

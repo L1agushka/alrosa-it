@@ -1,0 +1,40 @@
+.diagram-viewer { min-width:0; }
+.diagram-toolbar { display:flex; flex-wrap:wrap; gap:4px; align-items:center; padding:12px 0; }
+.diagram-toolbar button,.diagram-toolbar select { min-height:36px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--text); }
+.diagram-toolbar span { min-width:48px; text-align:center; font-size:12px; }
+.diagram-toolbar label { display:flex; gap:8px; align-items:center; font-size:12px; margin-left:auto; }
+.diagram-viewer>svg { display:block; width:100%; height:400px; touch-action:none; border:1px solid var(--line); border-radius:6px; cursor:grab; }
+.diagram-viewer>svg:active { cursor:grabbing; }
+.diagram-hint { font-size:12px; color:var(--muted); line-height:1.6; margin:12px 0; }
+.diagram-status { padding:24px 0; color:var(--muted); line-height:1.6; }
+.diagram-viewer:fullscreen { background:var(--bg); color:var(--text); padding:24px; overflow:auto; }
+.diagram-viewer:fullscreen>svg { height:calc(100svh - 140px); }
+.diagram-viewer:fullscreen>svg { height:calc(100svh - 140px)!important; }
+.diagram-column:has(.diagram-viewer) .diagram-viewer>svg { height:auto; }
+.diagram-toolbar button,.diagram-toolbar select { min-height:44px; }
+
+.migration-map-node { cursor: pointer; }
+.decision-readable { display:none; }
+@media (max-width:760px) {
+  .decision-readable { display:block; padding:8px 0; }
+  .decision-readable summary { min-height:44px; padding-block:10px; cursor:pointer; }
+  .decision-readable ul { padding-inline-start:22px; overflow-wrap:anywhere; }
+  .decision-readable li { margin-block:6px; }
+  .decision-readable button { min-height:44px; color:var(--ice); }
+}
+.migration-map-node:hover rect, .migration-map-node:focus-visible rect, .migration-map-node[aria-pressed="true"] rect { stroke: var(--ice); stroke-width: 4; }
+.map-lane-picker { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.map-lane-picker > button { min-height: 40px; }
+.map-lane-picker > button[aria-pressed="true"] { border-color: var(--ice); color: var(--ice); }
+.map-evidence, .plan-proposal { min-width: 0; border: 1px solid var(--line); padding: 16px; overflow-wrap: anywhere; }
+.map-lane-details { flex: 1 0 100%; min-width: 0; }
+.map-evidence h3, .plan-proposal h3 { margin: 0 0 8px; }
+.map-evidence label { display: grid; gap: 4px; margin-block: 12px; }
+.map-evidence select { min-width: 0; width: 100%; }
+.map-stations { list-style: none; padding-left: 0; }
+.map-stations > li { padding-block: 8px; border-top: 1px solid var(--line); }
+.map-stations summary { cursor: pointer; }
+.map-stations button { margin: 8px 8px 0 0; }
+.plan-proposal dl { display: grid; gap: 4px; }
+.plan-proposal dt { color: var(--muted); }
+.plan-proposal dd { margin: 0 0 6px; }

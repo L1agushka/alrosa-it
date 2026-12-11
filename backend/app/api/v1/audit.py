@@ -1,96 +1,98 @@
-"""
-Аудиты: загрузка, скоринг, история, детали.
-"""
+"""HTTP mapping only. Use cases own transactions; repositories own SQL."""
+
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from sqlalchemy.orm import Session, selectinload
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from sqlalchemy.orm import Session
 
 from ...core.database import get_db
 from ...dependencies.auth import require_analyst, require_viewer
-from ...models import AuditSession, Workstation, Assessment, User
-from ...schemas import (
-    AuditSessionListItem,
-    AuditSessionRead,
-    AuditUploadResponse,
+from ...models import User
+from ...repositories.audit import AuditUnitOfWork
+from ...schemas.audit import AuditAccessEventRead, AuditGrantCreate, AuditGrantRead, AuditRecheckRequest, AuditSessionListItem, AuditSessionRead, AuditUploadResponse
+from ...schemas.audit_comparison import AuditComparison, ComparisonQuery
+from ...schemas.errors import ErrorEnvelope
+from ...services.audit import AuditService, ImportAudit, MAX_FILE_BYTES
+
+router = APIRouter(
+    responses={
+        code: {"model": ErrorEnvelope}
+        for code in (400, 401, 403, 404, 409, 413, 422, 500, 503)
+    }
 )
-from ...services import process_audit_file, ParserError
 
 
-router = APIRouter()
+def get_audit_service(db: Annotated[Session, Depends(get_db)]) -> AuditService:
+    return AuditService(AuditUnitOfWork(db))
 
 
-@router.post("/upload", response_model=AuditUploadResponse, summary="Загрузить CSV/Excel")
-async def upload_audit_file(
+Service = Annotated[AuditService, Depends(get_audit_service)]
+Viewer = Annotated[User, Depends(require_viewer)]
+Analyst = Annotated[User, Depends(require_analyst)]
+
+
+@router.post(
+    "/upload", response_model=AuditUploadResponse, summary="Загрузить CSV/Excel"
+)
+def upload_audit_file(
+    service: Service,
+    current: Analyst,
     file: UploadFile = File(...),
     target_os: str = Form("Astra Linux Special Edition 1.7"),
-    current: Annotated[User, Depends(require_analyst)] = None,
-    db: Session = Depends(get_db),
-):
-    contents = await file.read(10 * 1024 * 1024 + 1)
-    if len(contents) > 10 * 1024 * 1024:
-        raise HTTPException(413, "Лимит файла аудита: 10 МиБ")
-    try:
-        report = process_audit_file(
-            file_bytes=contents,
-            filename=file.filename,
-            target_os_name=target_os,
-            db=db,
-            created_by=current.id if current else None,
+) -> AuditUploadResponse:
+    # Sync pandas and SQLAlchemy run in FastAPI's worker thread.
+    return service.import_audit(
+        ImportAudit(
+            file.file.read(MAX_FILE_BYTES + 1),
+            file.filename or "",
+            target_os,
+            current.id,
         )
-    except ParserError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Ошибка обработки: {e}")
-    return report
+    )
 
 
 @router.get("/latest", response_model=AuditSessionRead | None)
-def get_latest_audit(
-    _: Annotated[User, Depends(require_viewer)],
-    db: Session = Depends(get_db),
-):
-    session = (
-        db.query(AuditSession)
-        .options(
-            selectinload(AuditSession.workstations)
-            .selectinload(Workstation.assessment)
-            .selectinload(Assessment.blockers)
-        )
-        .order_by(AuditSession.created_at.desc())
-        .first()
-    )
-    if not session:
-        return None
-    return session
+def get_latest_audit(service: Service, current: Viewer) -> AuditSessionRead | None:
+    return service.latest(None if current.role.value == "admin" else current.id)
 
 
 @router.get("/history", response_model=list[AuditSessionListItem])
-def get_audit_history(
-    _: Annotated[User, Depends(require_viewer)],
-    db: Session = Depends(get_db),
-):
-    return db.query(AuditSession).order_by(AuditSession.created_at.desc()).all()
+def get_audit_history(service: Service, current: Viewer) -> list[AuditSessionListItem]:
+    return service.history(None if current.role.value == "admin" else current.id)
 
 
 @router.get("/history/{session_id}", response_model=AuditSessionRead)
-def get_audit_session(
-    _: Annotated[User, Depends(require_viewer)],
-    session_id: int,
-    db: Session = Depends(get_db),
-):
-    session = (
-        db.query(AuditSession)
-        .options(
-            selectinload(AuditSession.workstations)
-            .selectinload(Workstation.assessment)
-            .selectinload(Assessment.blockers)
-        )
-        .filter(AuditSession.id == session_id)
-        .first()
-    )
-    if not session:
-        raise HTTPException(status_code=404, detail="Сессия аудита не найдена")
-    return session
+def get_audit_session(session_id: int, service: Service, current: Viewer) -> AuditSessionRead:
+    return service.get(session_id, None if current.role.value == "admin" else current.id, include_shared=True)
+
+
+@router.get("/history/{session_id}/access", response_model=list[AuditGrantRead])
+def list_audit_access(session_id: int, service: Service, current: Analyst):
+    return service.grants(session_id, None if current.role.value == "admin" else current.id)
+
+
+@router.get("/history/{session_id}/access/events", response_model=list[AuditAccessEventRead])
+def audit_access_events(session_id: int, service: Service, current: Analyst):
+    return service.access_events(session_id, None if current.role.value == "admin" else current.id)
+
+
+@router.post("/history/{session_id}/access", response_model=AuditGrantRead, status_code=201)
+def grant_audit_access(session_id: int, body: AuditGrantCreate, service: Service, current: Analyst):
+    return service.grant_read(session_id, current.id, admin=current.role.value == "admin", email=body.email)
+
+
+@router.delete("/history/{session_id}/access/{user_id}", status_code=204)
+def revoke_audit_access(session_id: int, user_id: int, service: Service, current: Analyst) -> None:
+    service.revoke_read(session_id, current.id, user_id, admin=current.role.value == "admin")
+
+
+@router.post("/history/{session_id}/recheck", response_model=AuditUploadResponse, status_code=201)
+def recheck_audit(session_id: int, command: AuditRecheckRequest, service: Service, current: Analyst) -> AuditUploadResponse:
+    return service.recheck(session_id, current.id, admin=current.role.value == "admin", target_os=command.target_os)
+
+
+@router.post("/history/{session_id}/comparison", response_model=AuditComparison)
+def compare_audit(session_id: int, query: ComparisonQuery, service: Service, current: Viewer) -> AuditComparison:
+    # Search text stays out of URLs and HTTP access logs.
+    owner = None if current.role.value == "admin" else current.id
+    return service.compare(session_id, owner, kind=query.kind, search=query.search, offset=query.offset, limit=query.limit)
