@@ -285,6 +285,9 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
           {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; void handleUpload(file);}} disabled={busy || uploading || attaching}/></label>}
           {canEdit && <a href="/templates/workstations.csv" download>Шаблон реестра CSV</a>}
         </div>
+        {showcase && status?.registry_model_available && !useRegistryModel && <p className="context-note">
+          Чтобы спросить модель о своём реестре, откройте «Настройки» и разрешите анализ реестра.
+        </p>}
         {context?.summary && <p className="context-note">По сохранённой проверке: {context.summary.total} мест. Полноту данных и совместимость нужно подтвердить.</p>}
         <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft); }}>
           <label className="sr-only" htmlFor="migration-message">Задача миграции</label>

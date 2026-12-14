@@ -25,10 +25,15 @@ services:
       DATABASE_URL: postgresql+psycopg://showcase:${SHOWCASE_DB_PASSWORD:?Set SHOWCASE_DB_PASSWORD}@db:5432/showcase
       SHOWCASE_SECURE_COOKIES: ${SHOWCASE_SECURE_COOKIES:-false}
       CORS_ORIGINS: '${SHOWCASE_ORIGINS:-["http://127.0.0.1:8088","http://localhost:8088"]}'
-      ASSISTANT_LOCAL_MODEL_ENABLED: ${SHOWCASE_LOCAL_MODEL_ENABLED:-false}
-      ASSISTANT_ENDPOINT: http://127.0.0.1:11434/v1
-      ASSISTANT_MODEL: ${SHOWCASE_MODEL:-qwen2.5:3b}
+      SHOWCASE_REGISTRY_TURN_LIMIT: ${SHOWCASE_REGISTRY_TURN_LIMIT:-5}
+      ASSISTANT_CLOUD_PUBLIC_ENABLED: ${SHOWCASE_TERRA_ENABLED:-false}
+      ASSISTANT_API_KEY: ${SHOWCASE_TERRA_API_KEY:-}
+      ASSISTANT_ENDPOINT: https://api.voidluv.com/v1
+      ASSISTANT_MODEL: gpt-6.1-terra
       ASSISTANT_BUDGET_USD: ${SHOWCASE_MODEL_BUDGET:-0}
+      ASSISTANT_INPUT_USD_PER_MILLION: ${SHOWCASE_TERRA_INPUT_USD:-0.1}
+      ASSISTANT_OUTPUT_USD_PER_MILLION: ${SHOWCASE_TERRA_OUTPUT_USD:-0.5}
+      ASSISTANT_CLOUD_PROXY: ${SHOWCASE_TERRA_PROXY:-}
       SHOWCASE_GUEST_LIMIT: ${SHOWCASE_GUEST_LIMIT:-200}
     depends_on:
       db:
@@ -48,21 +53,5 @@ services:
       backend:
         condition: service_healthy
 
-  model:
-    restart: unless-stopped
-    image: ollama/ollama:0.11.11
-    profiles: [rag]
-    network_mode: service:backend
-    depends_on:
-      backend:
-        condition: service_healthy
-    environment:
-      OLLAMA_HOST: 127.0.0.1:11434
-      OLLAMA_NO_CLOUD: "1"
-      OLLAMA_CONTEXT_LENGTH: "8192"
-    volumes:
-      - showcase_models:/root/.ollama
-
 volumes:
   showcase_data:
-  showcase_models:

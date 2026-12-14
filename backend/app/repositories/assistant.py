@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import JSON, case, cast, exists, select, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
+from ..core.config import settings
 from ..domain.errors import AuditError
 from ..models import AuditSession, Workstation, Assessment, AssessmentBlocker, OperatingSystem, User
 from ..models.enums import AssessmentStatus
@@ -241,6 +242,11 @@ class AssistantRepository:
             if pending.created_at > datetime.utcnow() - timedelta(seconds=timeout):
                 raise AuditError("conversation_busy", "Ответ ещё формируется. Дождитесь завершения", 409)
             pending.status, pending.error_code = "failed", "request_interrupted"
+        if registry_model and settings.deployment_mode == "showcase":
+            turns = self.db.scalar(select(func.count()).select_from(AssistantTurn)
+                .join(Conversation).where(Conversation.owner_id == owner_id, AssistantTurn.registry_model.is_(True)))
+            if turns >= settings.showcase_registry_turn_limit:
+                raise AuditError("showcase_model_limit", "Лимит запросов модели для этой демосессии исчерпан", 429)
         self.allocate_budget(budget, cost, limit)
         row = AssistantTurn(id=str(uuid4()), conversation_id=conversation_id,
             request_id=request_id, status="pending", prompt=prompt, reserved_usd=cost,

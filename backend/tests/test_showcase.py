@@ -62,3 +62,31 @@ def test_showcase_guests_can_revise_only_their_own_seeded_audits(monkeypatch):
             return next(row["ram_gb"] for row in rows if row["workstation_ext_id"] == "DEMO-002")
 
         assert (demo_ram(guest_a, audit_a), demo_ram(guest_a, revised), demo_ram(guest_b, audit_b)) == (2, 16, 2)
+
+        from app.services import assistant
+
+        monkeypatch.setattr(settings, "assistant_cloud_public_enabled", True)
+        monkeypatch.setattr(settings, "assistant_api_key", "test-only")
+        monkeypatch.setattr(settings, "assistant_endpoint", "https://api.voidluv.com/v1")
+        monkeypatch.setattr(settings, "assistant_model", "gpt-6.1-terra")
+        monkeypatch.setattr(settings, "assistant_budget_usd", 1)
+        monkeypatch.setattr(settings, "showcase_registry_turn_limit", 1)
+
+        def terra(messages, endpoint, *, timeout, registry_tools):
+            assert endpoint == settings.assistant_endpoint and registry_tools
+            assert any("LibreOffice" in message["content"] for message in messages)
+            return {"answer": {"message": "Проверьте ведомость и экспорт в PDF."},
+                    "citations": ["source_1"]}, {}
+
+        monkeypatch.setattr(assistant, "complete_json", terra)
+        prefs = "/api/v1/assistant"
+        assert guest_a.put(f"{prefs}/privacy", json={"enabled": False}).status_code == 200
+        assert guest_a.put(f"{prefs}/registry-access", json={"enabled": True}).status_code == 200
+        assert not guest_b.get(f"{prefs}/status").json()["registry_model_access"]
+        request = {"request_id": str(uuid4()), "message": "Что проверить на DEMO-002 по регламенту?", "registry_model": True}
+        answer = guest_a.post(f"{chat_path}/turns", json=request)
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["status"] == "succeeded", answer.text
+        assert answer.json()["material_sources"][0]["name"] == "Учебный регламент.md"
+        request["request_id"] = str(uuid4())
+        assert guest_a.post(f"{chat_path}/turns", json=request).status_code == 429

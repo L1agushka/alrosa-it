@@ -8,7 +8,7 @@ from ..core.config import settings
 from ..core.security import hash_password
 from ..domain.audit import InventoryItem
 from ..domain.errors import AuditError
-from ..integrations.migration_provider import local_model_endpoint
+from ..integrations.migration_provider import registry_model_endpoint
 from ..models import User, UserRole
 from ..repositories.audit import AuditUnitOfWork
 from .audit import AuditService, ImportAudit
@@ -45,10 +45,10 @@ def _unusable_password_hash() -> str:
 def verify_showcase_database(db: Session) -> None:
     if db.scalar(select(User.id).where(or_(~User.email.endswith(GUEST_DOMAIN), User.role != UserRole.viewer)).limit(1)):
         raise RuntimeError("The showcase requires a separate database without working accounts")
-    if settings.assistant_cloud_public_enabled or settings.assistant_api_key:
-        raise RuntimeError("External models are disabled on the showcase")
-    if settings.assistant_local_model_enabled and not local_model_endpoint():
-        raise RuntimeError("The showcase model endpoint must stay on loopback")
+    if settings.assistant_local_model_enabled:
+        raise RuntimeError("The showcase uses the existing Terra integration")
+    if settings.assistant_cloud_public_enabled and (not registry_model_endpoint() or not settings.assistant_budget_usd):
+        raise RuntimeError("Enabling Terra on the showcase requires the Terra key and a positive budget")
 
 
 def open_guest_workspace(db: Session) -> int:

@@ -76,6 +76,12 @@ def local_model_endpoint() -> str | None:
 
 
 def registry_model_endpoint() -> str | None:
+    endpoint = settings.assistant_endpoint.rstrip("/")
+    if settings.deployment_mode == "showcase":
+        if (settings.assistant_cloud_public_enabled and settings.assistant_api_key
+                and endpoint == RESPONSES_CLOUD_ENDPOINT and settings.assistant_model == "gpt-6.1-terra"):
+            return endpoint
+        return None
     cloud = cloud_model_endpoint()
     return cloud if cloud == RESPONSES_CLOUD_ENDPOINT else local_model_endpoint()
 

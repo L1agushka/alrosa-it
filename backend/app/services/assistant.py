@@ -8,7 +8,7 @@ from decimal import Decimal, ROUND_UP
 from uuid import UUID
 from ..core.config import settings
 from ..domain.errors import AuditError
-from ..integrations.migration_provider import PUBLIC_PRODUCTS, PublicProduct, CloudBrief, cloud_messages, cloud_model_endpoint, complete_json, complete_migration, local_model_endpoint, registry_model_endpoint, ProviderError
+from ..integrations.migration_provider import PUBLIC_PRODUCTS, RESPONSES_CLOUD_ENDPOINT, PublicProduct, CloudBrief, cloud_messages, cloud_model_endpoint, complete_json, complete_migration, local_model_endpoint, registry_model_endpoint, ProviderError
 from ..repositories.assistant import AssistantUnitOfWork
 from ..schemas.assistant import ConversationCreate, ConversationRead, InventoryChange, InventorySelector, InventoryUpdates, MaterialRead, MigrationAnswer, TurnAuditSource, TurnCreate, TurnRead
 from ..schemas.migration_conditions import Condition, Conditions, ConditionsCommand, ConditionsHistory, ConditionsRevision, PlanConfirmation, PlanReceipt, Step
@@ -86,7 +86,7 @@ class AssistantService:
                 "privacy_mode": model_free,
                 "registry_model_available": registry_available,
                 "registry_model_access": self.repository.registry_access(owner_id),
-                "registry_model_external": registry_available and registry_model_endpoint() == cloud_model_endpoint()}
+                "registry_model_external": registry_available and registry_model_endpoint() == RESPONSES_CLOUD_ENDPOINT}
 
     def set_privacy(self, owner_id: int, enabled: bool) -> bool:
         with self.work:
