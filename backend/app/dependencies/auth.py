@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException, Request, status
 from jose import JWTError
 from sqlalchemy.orm import Session
 
+from ..core.config import settings
 from ..core.database import get_db
 from ..core.security import session_claims
 from ..models import User, UserRole
@@ -60,3 +61,10 @@ class RoleChecker:
 require_viewer = RoleChecker([UserRole.admin, UserRole.analyst, UserRole.viewer])
 require_analyst = RoleChecker([UserRole.admin, UserRole.analyst])
 require_admin = RoleChecker([UserRole.admin])
+
+
+def require_audit_revision(user: Annotated[User, Depends(get_current_user)]) -> User:
+    if settings.deployment_mode == "showcase":
+        # Showcase accounts are viewers. Only this operation can create a private revision.
+        return user
+    return require_analyst(user)

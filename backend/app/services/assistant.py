@@ -18,6 +18,7 @@ from .inventory_edits import propose, inventory_csv
 from .local_assistant import PLACE_QUESTION, answer_for_place, offline_answer
 from .rule_impact import simulate_exact_allow
 from .materials import find_sources, read_material
+from .showcase import GUIDE_NAME, GUIDE_TEXT
 from . import registry_assistant
 from .audit import AuditService, ImportAudit, parse_inventory
 from ..repositories.audit import AuditUnitOfWork
@@ -137,7 +138,11 @@ class AssistantService:
     def create(self, owner_id: int, admin: bool, command: ConversationCreate) -> ConversationRead:
         with self.work:
             self.repository.audit_context(command.audit_session_id, owner_id, admin)
-            return self.repository.create(owner_id, command.title, command.audit_session_id)
+            chat = self.repository.create(owner_id, command.title, command.audit_session_id)
+            if settings.deployment_mode == "showcase":
+                name, digest, text = read_material(GUIDE_NAME, GUIDE_TEXT.encode("utf-8"))
+                self.repository.insert_material(chat.id, name, digest, text)
+            return chat
 
     def list(self, owner_id: int) -> list[ConversationRead]:
         return self.repository.list(owner_id)

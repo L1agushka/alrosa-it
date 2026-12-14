@@ -32,7 +32,9 @@ def _set_auth_cookies(
     user_id: int,
     auth_version: int,
 ) -> None:
-    secure = settings.deployment_mode == "production"
+    secure = settings.deployment_mode == "production" or (
+        settings.deployment_mode == "showcase" and settings.showcase_secure_cookies
+    )
 
     access_token = create_access_token(user_id, auth_version)
     refresh_token = create_refresh_token(user_id, auth_version)
@@ -70,7 +72,9 @@ def _set_auth_cookies(
 
 
 def _clear_auth_cookies(response: Response) -> None:
-    secure = settings.deployment_mode == "production"
+    secure = settings.deployment_mode == "production" or (
+        settings.deployment_mode == "showcase" and settings.showcase_secure_cookies
+    )
 
     response.delete_cookie(
         "access_token",

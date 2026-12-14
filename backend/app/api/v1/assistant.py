@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict, StrictBool
 from ...integrations.migration_provider import PublicProduct
 from ...core.database import get_db
-from ...dependencies.auth import require_viewer, require_analyst
+from ...dependencies.auth import require_viewer, require_analyst, require_audit_revision
 from ...models import User
 from ...repositories.assistant import AssistantUnitOfWork
 from ...schemas.assistant import ConversationCreate, ConversationRead, MaterialRead, TurnAuditSource, TurnCreate, TurnRead, ApplyChanges
@@ -133,7 +133,8 @@ def preview(id_: UUID, turn_id: UUID, app: Service, current: Viewer):
 
 
 @router.post("/conversations/{id_}/changes/{turn_id}")
-def apply_changes(id_: UUID, turn_id: UUID, command: ApplyChanges, app: Service, current: Analyst):
+def apply_changes(id_: UUID, turn_id: UUID, command: ApplyChanges, app: Service,
+                  current: Annotated[User, Depends(require_audit_revision)]):
     return app.apply(str(id_), str(turn_id), current.id, current.role.value == "admin", command.expected_base_audit_id)
 
 

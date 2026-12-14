@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     )
 
     deployment_mode: Literal["demo", "production", "showcase"] = "production"
+    showcase_secure_cookies: bool = False
     showcase_guest_limit: int = Field(default=200, ge=1, le=500)
 
     # БД
