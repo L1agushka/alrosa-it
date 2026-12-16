@@ -36,3 +36,41 @@ export function changedLimits(diff){
   }
   return matches;
 }
+
+// Ignore implied minima, ambiguous scopes and conflicting requirements.
+export function requirementImpact(diff, rows) {
+  const departments=[...new Set(rows.map(row=>row.department).filter(Boolean))].sort((a,b)=>b.length-a.length);
+  const groups=new Map();
+  diff.forEach((side,i)=>side.forEach(line=>{
+    let text=line.value.toLowerCase().replace(/[:—–]/g,' ').replace(/\.$/,'').replace(/\s+/g,' ').trim();
+    const scope=[...departments,'весь реестр','все отделы'].find(d=>text.startsWith(d.toLowerCase()+' '));
+    if(!scope)return;
+    text=text.slice(scope.length).trim()
+      .replace(/оперативная память|оперативной памяти|ram/u,'озу')
+      .replace(/дисковое пространство|объём диска/u,'диск')
+      .replace(/процессор|cpu/u,'цп');
+    if(!/(?:^| )(?:минимум|не менее|>=|≥) /u.test(text))return;
+    text=text.replace(/(?:минимум|не менее|>=|≥) /u,'');
+    const size=text.match(/^(озу|диск) (\d+) (?:гб|gb)$/u);
+    const cpu=text.match(/^(?:цп )?(\d+) (?:ядра|ядер|ядро)(?: цп)?$/u);
+    if(!size&&!cpu)return;
+    const field=cpu?'cpu_cores':size[1]==='озу'?'ram_gb':'disk_gb';
+    const value=Number(cpu?cpu[1]:size[2]);
+    if(value<1||value>1048576)return;
+    const key=JSON.stringify([scope,field]);
+    const pair=groups.get(key)??[[],[]];
+    pair[i].push({scope,field,value,line});
+    groups.set(key,pair);
+  }));
+  const result=[];
+  for(const [a,b] of groups.values()){
+    if(a.length!==1||b.length!==1||a[0].value===b[0].value)continue;
+    const {scope,field,value}=a[0];
+    const next=b[0].value;
+    const ids=rows.filter(row=>(!departments.includes(scope)||row.department===scope)
+      && Number.isFinite(row[field]) && (row[field]>=value)!==(row[field]>=next))
+      .map(row=>row.workstation_ext_id);
+    result.push({lines:[a[0].line,b[0].line],ids,raised:next>value});
+  }
+  return result;
+}

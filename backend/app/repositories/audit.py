@@ -38,7 +38,7 @@ from ..schemas.audit import AuditAccessEventRead, AuditGrantRead, AuditSessionLi
 from ..schemas.group_policy import CustomRuleCreate, PolicySettings
 from ..services.group_policy import policy_scope
 from ..domain.policy_defaults import DEFAULT_RULES
-from ..models.audit import AuditAccessEvent, AuditReadGrant, PreparationPlan
+from ..models.audit import AuditAccessEvent, AuditReadGrant, PreparationPlan, ScenarioShelf
 
 BATCH_SIZE = 500
 
@@ -73,6 +73,18 @@ class AuditRepository:
         if row is None:
             raise AuditError("audit_not_found", "Проверка недоступна", 404)
         return row[1], row[0] == user_id or admin
+
+    def scenarios(self, audit_id: int, owner: int, entry: dict | None = None) -> list[dict]:
+        self.managed(audit_id, owner, lock=entry is not None)
+        shelf = self.db.get(ScenarioShelf, audit_id)
+        entries = shelf.entries if shelf else []
+        if entry is not None:
+            entries = [entry, *(e for e in entries if e["options"] != entry["options"])][:5]
+            if shelf is None:
+                self.db.add(ScenarioShelf(audit_id=audit_id, entries=entries))
+            else:
+                shelf.entries = entries
+        return entries
 
     def save_plan(self, audit_id: int, owner: int | None, tasks: dict, revision: int) -> None:
         self.managed(audit_id, owner, lock=True)

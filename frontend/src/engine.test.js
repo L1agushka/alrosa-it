@@ -102,3 +102,33 @@ test('Changing scope cannot reuse a hidden software replacement', () => {
 test('First-wave gains and losses are separate even when the total stays flat', () => {
   assert.deepEqual(readinessDelta([{before:2,after:1},{before:1,after:3},{before:1,after:1}]),{entered:1,left:1});
 });
+
+import { requirementImpact } from './assistant/documents.mjs';
+import { affordable, variantView, taskProgress } from './scenarioOptions.mjs';
+
+test('Budget compares net gains, respects kopecks and excludes simulated rule changes',()=>{
+  const option=(price_kopecks,n,minimum_ram=null)=>variantView({options:{ram:16,minimum_ram},
+    price_kopecks,count:10,before:[10,12,1],after:[10+n,12-n,1]});
+  const options=[option(201,6),option(150,5),option(130,5),option(null,7),option(0,9,1),option(0,-1)];
+  assert.equal(affordable(options,'20.09'),options[2]);
+  assert.equal(affordable(options,'20.10'),options[0]);
+  assert.equal(affordable(options,'12'),null);
+});
+
+test('Overdue excludes today, undated and completed tasks',()=>{
+  const tasks=['a','b','c','d'].map(name=>({name}));
+  const plan={a:{date:'2026-10-04'},b:{date:'2026-10-05'},c:{date:'2026-10-04',status:'Проверено'}};
+  assert.deepEqual(taskProgress(tasks,plan,'2026-10-05'),{done:1,late:[tasks[0]]});
+});
+
+test('Only explicit minima and matching PCs contribute to policy differences',()=>{
+  const rows=[2,4,8,16].map(ram_gb=>({ram_gb,department:'Офис',workstation_ext_id:'A'+ram_gb}));
+  rows.push({department:'ИТ',ram_gb:4,workstation_ext_id:'B'});
+  const side=value=>[{value,n:1}];
+  const first=side('Офис: ОЗУ не менее 4 ГБ');
+  const last=side('Офис — оперативная память минимум 8 ГБ');
+  assert.deepEqual(requirementImpact([first,last],rows)[0].ids,['A4']);
+  assert.equal(requirementImpact([last,first],rows)[0].raised,false);
+  assert.deepEqual(requirementImpact([first,side('Офис: ОЗУ до 8 ГБ')],rows),[]);
+  assert.deepEqual(requirementImpact([[...first,...first],last],rows),[]);
+});

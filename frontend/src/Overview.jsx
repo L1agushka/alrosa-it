@@ -48,6 +48,11 @@ export default function Overview({ rows, blockers, audit, history, rechecking, o
       </select></label>
       {canEdit && !audit?.shared && <button className="ghost-btn" onClick={onRecheck} disabled={rechecking}>{rechecking ? 'Проверяем реестр…' : 'Проверить по актуальным правилам'}</button>}
     </div>
+    {previous && canEdit && !audit.shared && <details className="restore-audit" key={'restore-'+audit.id}>
+      <summary>Восстановить реестр из проверки №{previous.id}</summary>
+      <p>Создадим новую проверку с прежними строками и целевой ОС. Текущая версия сохранится. Правила и блокировки останутся действующими.</p>
+      <button className="ghost-btn" disabled={rechecking} onClick={()=>onRecheck('restore')}>Восстановить и пересчитать</button>
+    </details>}
     {previous && <AuditComparison key={audit.id} audit={audit} rows={rows} onPick={onPick}/>}
     <div className="overview-columns">
       <section className="department-section"><h3>Подразделения</h3><div className="dept-grid">

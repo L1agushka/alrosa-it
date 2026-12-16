@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { apiFetch } from '../api';
 import Icon from '../Icon';
 import { request } from './client';
 
-import { checkDocuments, documentTypes, materialDate, changedLimits } from './documents.mjs';
+import { checkDocuments, documentTypes, materialDate, changedLimits, requirementImpact } from './documents.mjs';
 
 // Adapted from Sinoniks ChatAttachments. Keep local files local until the user sends.
 export function AttachmentTray({ files, remove, busy, progress }) {
@@ -16,7 +17,7 @@ export function AttachmentTray({ files, remove, busy, progress }) {
   </div>;
 }
 
-function Comparison({files,chatId}) {
+function Comparison({files,chatId,audit}) {
   const [comparison,setComparison]=useState(null);
   async function compare(){
     setComparison({loading:true});
@@ -28,13 +29,32 @@ function Comparison({files,chatId}) {
         const other=new Set(lines[1-i]);
         return list.map((value,index)=>({value,n:index+1})).filter(x=>x.value&&!other.has(x.value));
       });
-      setComparison({diff,limits:changedLimits(diff)});
+      let impact=[], unavailable=false;
+      if(audit){
+        try{
+          const response=await apiFetch('/api/v1/audit/history/'+audit);
+          if(!response.ok)throw Error();
+          impact=requirementImpact(diff,(await response.json()).workstations);
+        }catch{unavailable=true;}
+      }
+      const linked=new Set(impact.map(item=>item.lines[0].n));
+      setComparison({diff,impact,unavailable,limits:changedLimits(diff).filter(pair=>!linked.has(pair[0].n))});
     }catch(e){setComparison({error:e.message});}
   }
   return <section>
     <button type="button" className="text-button" disabled={comparison?.loading} onClick={compare}>Сравнить текст без модели</button>
     {comparison?.error&&<p role="alert">{comparison.error}</p>}
     {comparison?.diff&&<>
+      {comparison.unavailable&&<p role="alert">Не удалось сопоставить требования с реестром.</p>}
+      {comparison.impact.length>0&&<div className="limit-changes">
+        <strong>Влияние на проверку №{audit}</strong>
+        <p>Сравниваем первый выбранный файл со вторым. Учитываем только явные минимумы по отделам или всему реестру. Правила не меняются.</p>
+        {comparison.impact.map(({lines,raised,ids})=><section key={lines[0].n}>
+          {lines.map((line,i)=><p key={i}><b>{files[i].name} · {files[i].digest.slice(0,8)} · строка {line.n}</b><br/>{line.value}</p>)}
+          <strong>{raised?'Перестанут соответствовать этому требованию':'Начнут соответствовать этому требованию'} · {ids.length} ПК</strong>
+          {!!ids.length&&<details><summary>Рабочие места</summary><p>{ids.join(', ')}</p></details>}
+        </section>)}
+      </div>}
       {comparison.limits.length>0&&<div className="limit-changes">
         <strong>Различаются значения в похожих строках ({comparison.limits.length})</strong>
         {comparison.limits.slice(0,5).map(pair=><div key={pair[0].n}>{pair.map((row,i)=><p key={i}>
@@ -94,7 +114,7 @@ export function AttachmentDialog({ privateMode, chatId, files, onSelect, onFiles
         {rows?.length === 0 && <p>{library.length ? 'Совпадений нет' : 'Здесь появятся отправленные документы.'}</p>}
         {!!library?.length&&<div className="answer-tools">{[['','Все'],['base','Общие'],['chat','В чате']].map(([value,label])=>
           <button type="button" className="text-button" aria-pressed={scope===value} key={value} onClick={()=>setScope(value)}>{label}</button>)}</div>}
-        {chatId&&files.length===2&&files.every(f=>f.id)&&<Comparison key={files.map(f=>f.id).join(':')} files={files} chatId={chatId}/>}
+        {chatId&&files.length===2&&files.every(f=>f.id)&&<Comparison audit={audit} key={[audit,...files.map(f=>f.id)].join(':')} files={files} chatId={chatId}/>}
         <div className="file-library">
           {rows?.map(item => {
             const selected = files.some(f => f.id === item.id);

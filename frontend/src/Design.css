@@ -885,3 +885,10 @@ textarea { resize:vertical; }
   font-variant-numeric: tabular-nums;
 }
 .impact-waves strong { display: block; color: var(--ice); font-size: 16px; }
+
+.scenario-budget, .task-progress { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-block:16px; }
+.scenario-budget input { min-width:0; max-width:100%; padding:10px; background:transparent; color:inherit; border:1px solid currentColor; border-radius:8px; }
+.task-progress progress { flex:1 1 120px; max-width:360px; accent-color:var(--ice); }
+.late-task { color:#f6b98a; }
+.restore-audit { margin-block:16px; }
+.restore-audit summary { cursor:pointer; color:var(--ice); }

@@ -58,3 +58,10 @@ class PreparationPlan(Base):
     audit_id = Column(Integer, ForeignKey("audit_sessions.id", ondelete="CASCADE"), primary_key=True)
     revision = Column(Integer, nullable=False)
     tasks = Column(JSON, nullable=False)
+
+
+class ScenarioShelf(Base):
+    __tablename__ = "scenario_shelves"
+
+    audit_id = Column(Integer, ForeignKey("audit_sessions.id", ondelete="CASCADE"), primary_key=True)
+    entries = Column(JSON, nullable=False)

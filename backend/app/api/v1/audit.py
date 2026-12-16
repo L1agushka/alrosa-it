@@ -15,7 +15,7 @@ from ...schemas.assistant import InventoryUpdates
 from ...schemas.errors import ErrorEnvelope
 from pydantic import BaseModel, Field
 from ...schemas.preparation import PlanUpdate, PlanView
-from ...schemas.scenarios import Scenario, ScenarioResult
+from ...schemas.scenarios import Scenario, ScenarioResult, ScenarioEntry, ScenarioSummary
 from ...services.audit import AuditService, ImportAudit, MAX_FILE_BYTES
 
 router = APIRouter(
@@ -108,6 +108,21 @@ def plan(session_id: int, service: Service, current: Viewer) -> PlanView:
 @router.put("/history/{session_id}/plan")
 def update_plan(session_id: int, change: PlanUpdate, service: Service, current: InventoryEditor) -> PlanView:
     return service.save_plan(session_id, None if current.role.value == "admin" else current.id, change)
+
+
+@router.get("/history/{session_id}/scenarios")
+def scenarios(session_id: int, service: Service, current: InventoryEditor) -> list[ScenarioSummary]:
+    return service.scenarios(session_id, current.id)
+
+
+@router.post("/history/{session_id}/scenarios")
+def save_scenario(session_id: int, entry: ScenarioEntry, service: Service, current: InventoryEditor) -> list[ScenarioSummary]:
+    return service.scenarios(session_id, current.id, entry)
+
+
+@router.post("/history/{session_id}/restore", status_code=201)
+def restore(session_id: int, service: Service, current: InventoryEditor) -> AuditUploadResponse:
+    return service.restore(session_id, current.id)
 
 
 @router.post("/history/{session_id}/scenario", response_model=ScenarioResult)

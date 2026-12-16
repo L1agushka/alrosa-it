@@ -14,6 +14,8 @@ class Scenario(BaseModel):
     def paired(self):
         if bool(self.software) != bool(self.replacement) or not (self.ram or self.software or self.minimum_ram):
             raise ValueError("Укажите изменение оборудования, ПО или требований")
+        if self.replacement and (";" in self.replacement or self.replacement.casefold() == self.software.casefold()):
+            raise ValueError("Укажите одну другую программу")
         return self
 
 
@@ -30,3 +32,21 @@ class ScenarioResult(BaseModel):
     changes: list[Transition]
     fingerprint: str
     saved_id: int | None = None
+
+
+class ScenarioEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    options: Scenario
+    price_kopecks: int | None = Field(None, strict=True, ge=0, le=100_000_000_000)
+
+    @model_validator(mode="after")
+    def preview_only(self):
+        if self.options.confirm is not None:
+            raise ValueError("Сравнение не подтверждает правки")
+        return self
+
+
+class ScenarioSummary(ScenarioEntry):
+    before: list[int]
+    after: list[int]
+    count: int

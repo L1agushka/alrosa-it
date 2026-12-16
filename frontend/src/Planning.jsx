@@ -1,4 +1,4 @@
-import { changeScenario, readinessDelta } from './scenarioOptions.mjs';
+import { changeScenario, readinessDelta, variantView, affordable, taskProgress } from './scenarioOptions.mjs';
 import { useEffect, useMemo, useState } from 'react';
 import { mapServerWorkstations, groupTasks, compareTasks } from './preparation.mjs';
 import { apiFetch } from './api';
@@ -73,6 +73,20 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
   const [form,setForm]=useState({department:'',ram:'',minimum_ram:'',software:'',replacement:''});
   const [preview,setPreview]=useState(null);
   const [variants,setVariants]=useState([]);
+  const [budget,setBudget]=useState('');
+  const [loading,setLoading]=useState(true);
+  const best=affordable(variants,budget);
+  const shelf='/api/v1/audit/history/'+audit.id+'/scenarios';
+  useEffect(()=>{
+    let live=true;
+    apiFetch(shelf).then(async response=>{
+      if(!response.ok)throw Error();
+      const data=await response.json();
+      if(live)setVariants(data.map(variantView));
+    }).catch(()=>{if(live)setError('Не удалось загрузить расчёты. Можно рассчитать новый вариант.');})
+      .finally(()=>{if(live)setLoading(false);});
+    return ()=>{live=false;};
+  },[shelf]);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [price,setPrice]=useState('');
@@ -103,9 +117,10 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
       if(data.saved_id){setSaved(data.saved_id);await onSaved(data.saved_id);}
       else {
         setPreview(data);
-        const label=[options.department||'Все отделы',options.ram&&'ОЗУ до '+options.ram+' ГБ',options.minimum_ram&&'Порог '+options.minimum_ram+' ГБ',
-          options.software&&options.software+' → '+options.replacement].filter(Boolean).join(' · ');
-        setVariants(old=>[{label,form:options,price:cost,data},...old.filter(v=>v.label!==label)].slice(0,5));
+        const savedList=await apiFetch(shelf,{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({options:command,price_kopecks:cost?Math.round(Number(cost)*100):null})});
+        if(!savedList.ok)throw Error('Прогноз готов, но сохранить вариант для сравнения не удалось.');
+        setVariants((await savedList.json()).map(variantView));
       }
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
@@ -120,15 +135,23 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
         <label>Минимум ОЗУ по правилам, ГБ<input type="number" min="1" max="1048576" placeholder="Только для прогноза" {...field('minimum_ram')}/></label>
         <label>Заменить программу<select {...field('software')}><option value="">Без замены</option>{apps.map(a=><option key={a}>{a}</option>)}</select></label>
         <label>Новая программа<input placeholder={form.software?"Название аналога":"Выберите программу"} required={!!form.software} disabled={!form.software} maxLength={255} {...field('replacement')}/></label>
-        <label>Расходы на один изменённый ПК, ₽<input type="number" min="0" step="0.01" placeholder="Не указаны" value={price} onChange={e=>{setPrice(e.target.value);setPreview(null);}}/></label>
+        <label>Расходы на один изменённый ПК, ₽<input type="number" min="0" max="1000000000" step="0.01" placeholder="Не указаны" value={price} onChange={e=>{setPrice(e.target.value);setPreview(null);}}/></label>
       </fieldset>
-      <button className="primary-btn" disabled={busy||!!saved||!(form.software||form.ram||form.minimum_ram)}>{busy?'Пересчитываем…':'Рассчитать сценарий'}</button>
+      <button className="primary-btn" disabled={loading||busy||!!saved||!(form.software||form.ram||form.minimum_ram)}>{busy?'Пересчитываем…':'Рассчитать сценарий'}</button>
     </form>
     {error && <p role="alert">{error}</p>}
-    {variants.length>0 && <section><h3>Последние расчёты</h3><p>Выберите вариант, чтобы пересчитать его по текущим правилам.</p>
-      {variants.map(v=><button key={v.label} disabled={busy||!!saved} className="wave-record" onClick={()=>{setForm(v.form);setPrice(v.price);run(false,v.form,v.price);}}>
-        <span>{v.label}</span><span>Готовы {v.data.before[0]} → {v.data.after[0]}</span>
-        <span>{v.data.changes.length} ПК с изменениями {v.price&&!v.form.minimum_ram?' · '+money(v.price*v.data.changes.length)+' ₽':''}</span></button>)}
+    {loading && <p role="status">Обновляем расчёты…</p>}
+    {variants.length>0 && <section><h3>Сравнение вариантов</h3>
+      <p>Сохраняются последние пять вариантов этой проверки. Выберите строку для подробного расчёта.</p>
+      <label className="scenario-budget">Бюджет на все ПК, ₽
+        <input type="number" min="0" step="0.01" placeholder="Введите сумму" value={budget} onChange={e=>setBudget(e.target.value)}/>
+      </label>
+      {budget && <p role="status">{best?
+        <><strong>{best.label}</strong> · Прирост первой волны на {best.gain} ПК за {money(best.total/100)} ₽.</>:
+        'В бюджете нет вариантов с приростом первой волны. Нужна цена за ПК и неизменные требования.'}</p>}
+      {variants.map(v=><button key={JSON.stringify(v.form)} disabled={busy||!!saved} className="wave-record" onClick={()=>{setForm(v.form);setPrice(v.price);run(false,v.form,v.price);}}>
+        <span>{v.label}</span><span>Готовы {v.before[0]} → {v.after[0]}</span>
+        <span>{v.count} ПК с изменениями {v.total!==null?' · '+money(v.total/100)+' ₽':''}</span></button>)}
     </section>}
     {preview && <section aria-live="polite"><h3>{preview.changes.length ? 'Первая волна' : 'Сценарий ничего не меняет'}</h3>
       {preview.changes.length>0 && <p>Войдут {entered} · Выйдут {left} · Всего после пересчёта {preview.after[0]}</p>}
@@ -235,6 +258,8 @@ function Results({source,rows,tasks,plan,store,state}){
   const count=Object.keys(diff.transfer).filter(name=>!plan[name]).length;
   return <section className="prep-task">
     <h3>Что изменилось с проверки №{source}</h3>
+    <p>Задач со статусом «Проверено» в прошлом плане — {previous.groups.filter(t=>previous.plan[t.name]?.status==='Проверено').length} из {previous.groups.length}.
+      Снято по повторной проверке — {diff.results.filter(t=>!t.unknown.length&&!t.remaining.length).length} из {diff.results.length}.</p>
     {diff.results.map(task=><details key={task.name}>
       <summary>{task.dept} · {task.action} Замечание осталось на {task.remaining.length} из {task.ids.size} ПК{task.unknown.length>0&&" · без сравнения "+task.unknown.length}</summary>
       {task.before?.owner&&<p>Ответственный в исходном плане — {task.before.owner}</p>}
@@ -263,6 +288,9 @@ export function Preparation({rows,audit,owner,onRecheck,rechecking}) {
   },[store,attempt]);
   const [calendar,setCalendar]=useState(false);
   const tasks=useMemo(()=>groupTasks(rows,specificAction),[rows]);
+  const [onlyLate,setOnlyLate]=useState(false);
+  const today=new Date().toLocaleDateString('sv-SE');
+  const {done,late}=taskProgress(tasks,plan,today);
   const ordered = calendar ? [...tasks].sort((a,b)=>(plan[a.name]?.date||'9999').localeCompare(plan[b.name]?.date||'9999')) : tasks;
   function update(name,field,value){
     store.update(name,field,value);
@@ -296,9 +324,18 @@ export function Preparation({rows,audit,owner,onRecheck,rechecking}) {
     {onRecheck&&<button className="ghost-btn" disabled={state!=='saved'||rechecking} onClick={onRecheck}>{rechecking?'Проверяем…':'Повторить проверку'}</button>}
     {audit.source&&!audit.shared&&<Results source={audit.source} rows={rows} tasks={tasks} store={store} state={state} plan={plan}/>}
     {!tasks.length&&<p>Замечаний нет. Подтвердите рабочие сценарии с сотрудниками.</p>}
-    {ordered.map(t=><section className="prep-task" key={t.name}>
+    {tasks.length>0&&<div className="task-progress">
+      <strong>Проверено {done} из {tasks.length}</strong>
+      <progress value={done} max={tasks.length} aria-label="Выполнение плана"/>
+      <button type="button" className="ghost-btn" aria-pressed={onlyLate} onClick={()=>setOnlyLate(!onlyLate)}>
+        {onlyLate?'Все задачи':'Просрочено · '+late.length}
+      </button>
+    </div>}
+    {onlyLate&&!late.length&&<p>Просроченных задач нет.</p>}
+    {ordered.filter(t=>!onlyLate||late.includes(t)).map(t=><section className="prep-task" key={t.name}>
       {calendar&&<strong>{plan[t.name]?.date?new Date(plan[t.name].date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}):'Без срока'}</strong>}
-      <h3>{t.dept} · {t.ids.size} ПК</h3><p>{t.action}</p>
+      <h3>{t.dept} · {t.ids.size} ПК</h3>
+      {late.includes(t)&&<strong className="late-task">Просрочено с {plan[t.name].date.split('-').reverse().join('.')}</strong>}<p>{t.action}</p>
       <fieldset style={{border:0,padding:0,margin:0,minWidth:0}} disabled={!["saved","saving"].includes(state)} className="scenario-fields">
         <label>Ответственный<input maxLength={100} value={plan[t.name]?.owner||''} onChange={e=>update(t.name,'owner',e.target.value)}/></label>
         <label>Срок<input type="date" value={plan[t.name]?.date||''} onChange={e=>update(t.name,'date',e.target.value)}/></label>

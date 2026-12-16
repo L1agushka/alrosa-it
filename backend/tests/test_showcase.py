@@ -109,6 +109,18 @@ def test_showcase_scenario(monkeypatch):
         history = "/api/v1/audit/history"
         source = client.get(history).json()[0]
         url = f"{history}/{source['id']}/scenario"
+        shelf = url + "s"
+        assert client.get(shelf).json() == []
+        assert client.post(url[:-8]+"restore").status_code == 409
+        for size in range(10, 16):
+            entry = {"options":{"ram":size},"price_kopecks":300000}
+            assert client.post(shelf, json=entry).status_code == 200
+        entry["price_kopecks"] = 200000
+        saved_options = client.post(shelf, json=entry).json()
+        assert [item["options"]["ram"] for item in saved_options] == [15,14,13,12,11]
+        assert saved_options[0]["price_kopecks"] == 200000
+        assert client.get(shelf).json() == saved_options
+        assert client.post(shelf, json={"options":{"ram":8,"confirm":"a"*64}}).status_code == 422
         result = client.post(url, json={"ram": 32})
         assert result.status_code == 200, result.text
         preview = result.json()
@@ -123,6 +135,12 @@ def test_showcase_scenario(monkeypatch):
         lineage = client.post(history + "/" + str(saved["saved_id"]) + "/station-history",
                               json={"station":"DEMO-002"}).json()
         assert [item["ram_gb"] for item in lineage] == [32, 2]
+        restored = client.post(f"{history}/{saved['saved_id']}/restore")
+        assert restored.status_code == 201
+        path = f"{history}/{restored.json()['id']}"
+        check = client.post(path + "/station-history", json={"station":"DEMO-002"}).json()
+        assert [item["ram_gb"] for item in check] == [2, 32, 2]
+        assert client.get(path + "/scenarios").json() == []
 
 def test_restricted_context_stream(monkeypatch):
     from uuid import uuid4

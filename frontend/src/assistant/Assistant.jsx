@@ -399,7 +399,8 @@ export default function Assistant({ handoff, owner, onAuditChanged, currentSessi
               <button className="text-button" disabled={busy||mismatch||!!draft.trim()||!!documents.length} onClick={()=>send(turn.prompt)}>Спросить снова</button>
             </div>
           </article>}
-          {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt, null, null, null, draft === turn.prompt ? documents : [])} disabled={busy}>Повторить запрос</button></div>}
+          {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span>
+            {!status?.privacy_mode&&<button type="button" onClick={onPrivacySettings}>Настроить работу без модели</button>}<button onClick={() => send(turn.prompt, null, null, null, draft === turn.prompt ? documents : [])} disabled={busy}>Повторить запрос</button></div>}
         </div>)}
         {busy&&feedback.draft&&<p className="provisional"><strong>Черновик ответа</strong>{feedback.draft}</p>}
         {(busy || turns.some(turn => turn.status === 'pending')) && <p className="answer-progress" role="status"><span className="answer-dots" aria-hidden="true"><i/><i/><i/></span>{feedback.stage || (feedback.draft?'Проверяю ответ':'Готовим ответ')}…</p>}

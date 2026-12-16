@@ -530,14 +530,14 @@ function Workspace({ token, onLogout }) {
         await refreshAuditHistory();
     };
 
-    const recheckAudit = async () => {
+    const recheckAudit = async (action) => {
         if (!activeAudit || activeAudit.shared || writeInProgress.current) return;
         const intended = auditIntent.current;
         writeInProgress.current = true;
         setRechecking(true);
         setError("");
         try {
-            const response = await apiFetch(`/api/v1/audit/history/${activeAudit.id}/recheck`, {
+            const response = await apiFetch(`/api/v1/audit/history/${activeAudit.id}/${action==="restore"?"restore":"recheck"}`, {
                 method: "POST", headers: {"Content-Type":"application/json"}, body: "{}",
             });
             const data = await readResponse(response, "Не удалось повторить проверку");

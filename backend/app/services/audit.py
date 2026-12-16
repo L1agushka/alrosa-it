@@ -19,7 +19,7 @@ from ..schemas.audit_comparison import AuditComparison, ComparisonFilter
 from ..schemas.assistant import InventoryChange, InventorySelector, InventoryUpdates
 from .audit_comparison import compare_audits
 from ..schemas.preparation import PlanUpdate, PlanView
-from ..schemas.scenarios import Scenario, ScenarioResult
+from ..schemas.scenarios import Scenario, ScenarioResult, ScenarioEntry, ScenarioSummary
 from .scenarios import simulate
 from .parser import ParserError, parse_audit_file
 from .inventory_edits import propose
@@ -199,13 +199,42 @@ class AuditService:
     def station_history(self, audit_id: int, owner_id: int, station: str) -> list[dict]:
         return self.uow.audits.station_history(audit_id, owner_id, station)
 
+    @staticmethod
+    def _inventory(source: AuditSessionRead) -> tuple[InventoryItem, ...]:
+        return tuple(InventoryItem(
+            row.workstation_ext_id, row.department or "Общий", row.ram_gb, row.cpu_cores,
+            row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os,
+        ) for row in source.workstations)
+
+    def restore(self, audit_id: int, user_id: int) -> AuditUploadResponse:
+        with self.uow:
+            current = self.uow.audits.managed(audit_id, user_id, lock=True)
+            if not current.source_audit_id:
+                raise AuditError("no_source", "У этой проверки нет предыдущего снимка", 409)
+            source = self.get(current.source_audit_id, user_id)
+            command = ImportAudit(b"", source.filename, source.target_os_name, user_id)
+            return self.stage_import(command, self._inventory(source), source_audit_id=audit_id)
+
+    def scenarios(self, audit_id: int, user_id: int, entry: ScenarioEntry | None = None) -> list[ScenarioSummary]:
+        with self.uow:
+            stored = self.uow.audits.scenarios(audit_id, user_id, entry.model_dump() if entry else None)
+            if not stored:
+                return []
+            source = self.get(audit_id, user_id)
+            items = self._inventory(source)
+            context = self.uow.audits.load_context(source.target_os_name, {r.department for r in items}, user_id)
+            summaries = []
+            for record in stored:
+                option = ScenarioEntry.model_validate(record)
+                result, _ = simulate(items, context, option.options)
+                summaries.append(ScenarioSummary(**record, before=result.before, after=result.after,
+                                                 count=len(result.changes)))
+            return summaries
+
     def scenario(self, audit_id: int, user_id: int, command: Scenario) -> ScenarioResult:
         with self.uow:
             source = self.get(audit_id, user_id)
-            items = tuple(InventoryItem(
-                row.workstation_ext_id, row.department or "Общий", row.ram_gb, row.cpu_cores,
-                row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os,
-            ) for row in source.workstations)
+            items = self._inventory(source)
             if not items:
                 raise AuditError("empty_inventory", "В проверке нет рабочих мест", 422)
             context = self.uow.audits.load_context(source.target_os_name, {r.department for r in items}, user_id)
@@ -226,10 +255,7 @@ class AuditService:
             source = self.get(audit_id, None if admin else creator_id)
             if not source.workstations:
                 raise AuditError("empty_inventory", "В исходном реестре нет рабочих мест", 422)
-            items = tuple(InventoryItem(
-                row.workstation_ext_id, row.department or "Общий", row.ram_gb, row.cpu_cores,
-                row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os,
-            ) for row in source.workstations)
+            items = self._inventory(source)
             if workstation_id is not None and updates is not None:
                 change = InventoryChange(reason="Ручная правка", selector=InventorySelector(workstation_ids=[workstation_id]), updates=updates)
                 items, preview = propose(items, [change])
