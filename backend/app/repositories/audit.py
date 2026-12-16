@@ -36,6 +36,7 @@ from ..models import (
 )
 from ..schemas.audit import AuditAccessEventRead, AuditGrantRead, AuditSessionListItem, AuditSessionRead, AuditSessionSummary
 from ..schemas.group_policy import CustomRuleCreate, PolicySettings
+from ..services.group_policy import policy_scope
 from ..domain.policy_defaults import DEFAULT_RULES
 from ..models.audit import AuditAccessEvent, AuditReadGrant
 
@@ -112,7 +113,7 @@ class AuditRepository:
             self.db.add(AuditAccessEvent(audit_id=audit_id, actor_id=actor_id,
                                          recipient_id=user_id, action="revoked"))
 
-    def load_context(self, target_name: str, groups: set[str]) -> AuditContext:
+    def load_context(self, target_name: str, groups: set[str], owner_id: int | None = None) -> AuditContext:
         targets = {
             os.name: TargetOS(os.id, os.name, os.min_ram_gb, os.min_cpu_cores, os.min_disk_gb)
             for os in self.db.scalars(select(OperatingSystem))
@@ -128,7 +129,8 @@ class AuditRepository:
         }
         # Preserve v1 creation of default policies, but do it in bounded batches.
         names = sorted(groups)
-        registered = set(self.db.scalars(select(PolicyRow.group_name)))
+        scope = policy_scope(owner_id)
+        registered = set(self.db.scalars(select(PolicyRow.group_name).where(PolicyRow.workspace_owner_id == scope)))
         if app_settings.deployment_mode == "production" and (unknown := groups - registered):
             examples = ", ".join(sorted(unknown)[:5])
             raise AuditError("unregistered_inventory_groups",
@@ -151,20 +153,21 @@ class AuditRepository:
                     [
                         {
                             "group_name": name,
+                            "workspace_owner_id": scope,
                             "settings": defaults,
                             "rules": deepcopy(DEFAULT_RULES),
                         }
                         for name in names[start : start + BATCH_SIZE]
                     ]
                 )
-                .on_conflict_do_nothing(index_elements=[PolicyRow.group_name])
+                .on_conflict_do_nothing(index_elements=[PolicyRow.workspace_owner_id, PolicyRow.group_name])
             )
         policies: dict[str, GroupPolicy] = {}
         group_targets: dict[str, TargetOS] = {}
         for start in range(0, len(names), BATCH_SIZE):
             rows = self.db.scalars(
                 select(PolicyRow)
-                .where(PolicyRow.group_name.in_(names[start : start + BATCH_SIZE]))
+                .where(PolicyRow.workspace_owner_id == scope, PolicyRow.group_name.in_(names[start : start + BATCH_SIZE]))
                 .execution_options(populate_existing=True)
             )
             for row in rows:

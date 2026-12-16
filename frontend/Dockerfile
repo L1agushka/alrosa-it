@@ -9,6 +9,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
+ARG VITE_SHOWCASE_LOGIN_REQUIRED=false
 # Собираем оптимизированный production-бандл в папку /app/dist
 RUN npm test && npm run build
 

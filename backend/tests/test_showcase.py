@@ -90,3 +90,8 @@ def test_showcase_guests_can_revise_only_their_own_seeded_audits(monkeypatch):
         assert answer.json()["material_sources"][0]["name"] == "Учебный регламент.md"
         request["request_id"] = str(uuid4())
         assert guest_a.post(f"{chat_path}/turns", json=request).status_code == 429
+
+        monkeypatch.setattr(settings, "showcase_registry_turn_limit", 0)
+        resumed = guest_a.post(f"{chat_path}/turns", json=request)
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["status"] == "succeeded", resumed.text

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 const inviteCodePattern = /^[A-Za-z0-9_-]{43}$/;
 const passwordBytes = new TextEncoder();
+const showcaseLoginRequired = import.meta.env.VITE_SHOWCASE_LOGIN_REQUIRED === "true";
 
 function inviteFromLocation() {
     return new URLSearchParams(window.location.hash.slice(1)).get("invite");
@@ -18,10 +19,18 @@ function parseInvitation(value) {
 function ShowcaseEntry({ onLogin }) {
     const [pending, setPending] = useState(false);
     const [error, setError] = useState("");
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
 
-    async function start() {
+    async function start(event) {
+        event.preventDefault();
         if (pending) return;
 
+        const credentials = `${username.trim()}:${password}`;
+        if (showcaseLoginRequired && !/^[\x21-\x7e]+$/.test(credentials)) {
+            setError("Проверьте логин и пароль со слайда.");
+            return;
+        }
         setPending(true);
         setError("");
 
@@ -29,7 +38,15 @@ function ShowcaseEntry({ onLogin }) {
             const response = await fetch("/api/v1/auth/showcase", {
                 method: "POST",
                 credentials: "include",
+                headers: showcaseLoginRequired
+                    ? { Authorization: `Basic ${btoa(credentials)}` }
+                    : undefined,
             });
+
+            if (response.status === 401 && showcaseLoginRequired) {
+                setError("Проверьте логин и пароль со слайда.");
+                return;
+            }
 
             if (response.status === 429) {
                 setError(
@@ -66,14 +83,32 @@ function ShowcaseEntry({ onLogin }) {
         <main className="login-page">
             <section className="login-content" aria-labelledby="showcase-title">
                 <header className="login-heading">
-                    <h1 id="showcase-title">Попробуйте Migration Desk</h1>
+                    <h1 id="showcase-title">
+                        {showcaseLoginRequired ? "Вход в Migration Desk" : "Попробуйте Migration Desk"}
+                    </h1>
                     <p>
                         Откройте свою копию учебного реестра. Проверьте готовность
                         рабочих мест или попросите ассистента предложить правку.
                     </p>
                 </header>
 
-                <div className="login-form" aria-busy={pending}>
+                <form className="login-form" aria-busy={pending} onSubmit={start}>
+                    {showcaseLoginRequired && (
+                        <>
+                            <label className="login-field">
+                                Логин
+                                <input className="search" name="username" autoComplete="username"
+                                    value={username} onChange={event => setUsername(event.target.value)}
+                                    maxLength={64} required />
+                            </label>
+                            <label className="login-field">
+                                Пароль
+                                <input className="search" name="password" type="password" autoComplete="current-password"
+                                    value={password} onChange={event => setPassword(event.target.value)}
+                                    maxLength={72} required />
+                            </label>
+                        </>
+                    )}
                     {error && (
                         <p className="error" role="alert">
                             {error}
@@ -82,17 +117,18 @@ function ShowcaseEntry({ onLogin }) {
 
                     <button
                         className="primary-btn"
-                        type="button"
-                        onClick={start}
+                        type="submit"
                         disabled={pending}
                     >
-                        {pending ? "Готовим реестр…" : "Открыть демонстрацию"}
+                        {pending ? "Готовим реестр…" : showcaseLoginRequired ? "Войти" : "Открыть демонстрацию"}
                     </button>
 
                     <small>
-                        Почта и пароль не нужны. Используйте только учебные данные.
+                        {showcaseLoginRequired
+                            ? "Введите логин и пароль со слайда. Ассистент сможет отправлять запросы и данные учебного реестра внешней модели. Режим конфиденциальности можно включить в чате. Используйте только учебные данные."
+                            : "Почта и пароль не нужны. Используйте только учебные данные."}
                     </small>
-                </div>
+                </form>
             </section>
         </main>
     );
@@ -187,7 +223,7 @@ export default function LoginScreen({ onLogin }) {
         }
     }
 
-    if (showcase) return <ShowcaseEntry onLogin={onLogin} />;
+    if (showcaseLoginRequired || showcase) return <ShowcaseEntry onLogin={onLogin} />;
 
     return (
         <main className="login-page">

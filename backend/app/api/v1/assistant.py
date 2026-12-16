@@ -135,7 +135,8 @@ def preview(id_: UUID, turn_id: UUID, app: Service, current: Viewer):
 @router.post("/conversations/{id_}/changes/{turn_id}")
 def apply_changes(id_: UUID, turn_id: UUID, command: ApplyChanges, app: Service,
                   current: Annotated[User, Depends(require_audit_revision)]):
-    return app.apply(str(id_), str(turn_id), current.id, current.role.value == "admin", command.expected_base_audit_id)
+    return app.apply(str(id_), str(turn_id), current.id, current.role.value == "admin",
+                     command.expected_base_audit_id, command.employee_names, command.policy_revision)
 
 
 @router.get("/conversations/{id_}/plan-proposals/{turn_id}")
@@ -144,7 +145,8 @@ def plan_proposal(id_: UUID, turn_id: UUID, app: Service, current: Viewer):
 
 
 @router.post("/conversations/{id_}/plan-proposals/{turn_id}")
-def confirm_plan_proposal(id_: UUID, turn_id: UUID, command: PlanConfirmation, app: Service, current: Analyst):
+def confirm_plan_proposal(id_: UUID, turn_id: UUID, command: PlanConfirmation, app: Service,
+                          current: Annotated[User, Depends(require_audit_revision)]):
     return app.plan_proposal(str(id_), str(turn_id), current.id, command)
 
 

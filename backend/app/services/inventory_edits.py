@@ -4,10 +4,13 @@ import csv
 from io import StringIO
 from ..domain.audit import InventoryItem
 from ..domain.errors import AuditError
-from ..schemas.assistant import InventoryChange
+from ..schemas.assistant import InventoryAddition, InventoryChange
 
 
-def propose(items: tuple[InventoryItem, ...], changes: list[InventoryChange]) -> tuple[tuple[InventoryItem, ...], dict]:
+def propose(
+    items: tuple[InventoryItem, ...], changes: list[InventoryChange],
+    additions: list[InventoryAddition] | None = None, employee_names: dict[str, str] | None = None,
+) -> tuple[tuple[InventoryItem, ...], dict]:
     updated = list(items)
     ids = {item.workstation_id for item in items}
     for change in changes:
@@ -41,8 +44,24 @@ def propose(items: tuple[InventoryItem, ...], changes: list[InventoryChange]) ->
             a, b = asdict(before), asdict(after)
             differences.append({"workstation_id": before.workstation_id,
                 "fields": [{"field": key, "before": a[key], "after": b[key]} for key in a if a[key] != b[key]]})
-    return tuple(updated), {"affected_rows": changed_count, "total_rows": len(items),
-                            "sample": differences, "sample_limit": 50}
+    additions = additions or []
+    names = employee_names or {}
+    if names.keys() - {row.workstation_id for row in additions}:
+        raise AuditError("unknown_employee_row", "Имя можно указать только для добавляемого рабочего места", 422)
+    new_rows = []
+    occupied = {value.casefold() for value in ids}
+    for addition in additions:
+        key = addition.workstation_id.casefold()
+        if key in occupied:
+            raise AuditError("duplicate_workstation", f"Рабочее место {addition.workstation_id} уже есть в реестре или предложении", 422)
+        occupied.add(key)
+        fields = addition.model_dump()
+        fields["installed_software"] = tuple(dict.fromkeys(name.strip() for name in addition.installed_software if name.strip()))
+        item = InventoryItem(**fields, user_fullname=names.get(addition.workstation_id, "").strip() or None)
+        new_rows.append(asdict(item))
+        updated.append(item)
+    return tuple(updated), {"affected_rows": changed_count + len(new_rows), "updated_rows": changed_count,
+                            "total_rows": len(items), "additions": new_rows, "sample": differences, "sample_limit": 50}
 
 
 def inventory_csv(items: tuple[InventoryItem, ...]) -> bytes:

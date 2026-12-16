@@ -186,6 +186,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
   const [showImport, setShowImport] = useState(false);
   const [editing, setEditing] = useState(null);
   const fileRef = useRef(null);
+  const manualRuleForm = useRef(null);
   const requestVersion = useRef(0);
   const ruleLoadVersion = useRef(0);
 
@@ -388,6 +389,15 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
 
   return (
       <div style={{ display: "grid", gap: "24px" }}>
+        {canEdit && <div className="rules-file-actions">
+          <button type="button" className="primary-btn" disabled={busy} onClick={() => {
+            if (!editing) setEditing({status:"blocker", severity:"blocker", weight:100});
+            requestAnimationFrame(() => {
+              manualRuleForm.current?.scrollIntoView({block:"start"});
+              manualRuleForm.current?.elements.namedItem("software_name")?.focus({preventScroll:true});
+            });
+          }}>Добавить блокер</button>
+        </div>}
         {/* 1. КЛАССИФИКАТОР */}
         <Panel
             title="Проверка названия ПО"
@@ -748,7 +758,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
           )}
           <div className="rules-file-actions">
             {canEdit && <>
-              <button className="primary-btn" disabled={busy || Boolean(editing)} onClick={() => setEditing({})}>Добавить правило</button>
+              <button className="ghost-btn" disabled={busy || Boolean(editing)} onClick={() => setEditing({status:"manual_check", severity:"warning"})}>Добавить другое правило</button>
               <button className="ghost-btn" disabled={busy} aria-expanded={showImport} onClick={() => setShowImport(value => !value)}>Загрузить файл</button>
               <input ref={fileRef} type="file" hidden
                 onChange={event => { uploadRules(event.target.files?.[0]); event.target.value = ""; }} />
@@ -785,7 +795,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
                 onClick={() => {setEditing(latestRule || null); setRuleConflict(null);}}>Открыть сохранённую версию</button>
             </div>
           </div>}
-          {editing && <form className="manual-rule-form" key={`${editing.id ?? "new"}:${editing.revision ?? ""}`} inert={Boolean(ruleConflict) || busy}
+          {editing && <form ref={manualRuleForm} className="manual-rule-form" key={`${editing.id ?? "new"}:${editing.revision ?? ""}`} inert={Boolean(ruleConflict) || busy}
             aria-label="Редактор правила ПО" onSubmit={saveRule}>
             <label className="login-field">Название программы<input className="search" name="software_name" maxLength={255} defaultValue={editing.software_name} required /></label>
             <label className="login-field">Фрагмент названия для поиска<input className="search" name="pattern" maxLength={255} defaultValue={editing.pattern} required /></label>

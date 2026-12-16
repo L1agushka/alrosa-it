@@ -299,6 +299,7 @@ function Workspace({ token, onLogout }) {
     const writeInProgress = useRef(false);
     const [entered, setEntered] = useState(false);
     const [navOpen, setNavOpen] = useState(false);
+    const [assistantNavCollapsed, setAssistantNavCollapsed] = useState(false);
     const [dataLoading, setDataLoading] = useState(true);
     const [uploading, setUploading] = useState(false);
     const [stationFilter, setStationFilter] = useState({});
@@ -454,7 +455,8 @@ function Workspace({ token, onLogout }) {
     };
     useEffect(() => setPolicyMessage(""), [group]);
 
-    const canEdit = me?.role === "admin" || me?.role === "analyst";
+    const canShareAudits = me?.role === "admin" || me?.role === "analyst";
+    const canEdit = canShareAudits || Boolean(me?.showcase);
     const groupSelector = (
         <div className="panel group-selector" style={{marginBottom: 20}}>
             <label>Группа рабочих мест
@@ -574,6 +576,23 @@ function Workspace({ token, onLogout }) {
         return uploadFile(file);
     };
 
+    const saveWorkstation = async (id, updates) => {
+        if (!activeAudit || activeAudit.shared || writeInProgress.current) throw new Error("Обновите проверку и повторите попытку.");
+        const intended = auditIntent.current;
+        writeInProgress.current = true;
+        try {
+            const response = await apiFetch(`/api/v1/audit/history/${activeAudit.id}/workstations/${encodeURIComponent(id)}`, {
+                method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(updates),
+            });
+            const data = await readResponse(response, "Не удалось сохранить рабочее место");
+            await openCreatedAudit(data.id, intended);
+            await loadPolicies();
+            setSelected(null);
+        } finally {
+            writeInProgress.current = false;
+        }
+    };
+
     const uploadFile = async file => {
         if (!file || writeInProgress.current) return null;
         const intended = auditIntent.current;
@@ -652,7 +671,7 @@ function Workspace({ token, onLogout }) {
     const isAdmin = me?.role === "admin"; // 🆕 Отдельный флаг для админа
 
     return (
-        <div className={`app ${navOpen ? "nav-open" : ""}`}>
+        <div className={`app ${navOpen ? "nav-open" : ""} ${page === "assistant" && assistantNavCollapsed ? "assistant-nav-collapsed" : ""}`}>
             <a className="skip-link" href="#main-content">К содержимому</a>
             {!entered && (
                 <Welcome
@@ -666,7 +685,7 @@ function Workspace({ token, onLogout }) {
                 />
             )}
 
-            <aside className="sidebar" inert={!entered ? true : undefined}>
+            <aside className="sidebar" id="workspace-navigation" inert={!entered ? true : undefined}>
                 <div className="brand">
                     <svg viewBox="0 0 32 32" className="brand-logo">
                         <path d="M16 2 28 12 16 30 4 12Z" />
@@ -720,7 +739,14 @@ function Workspace({ token, onLogout }) {
             </aside>
 
             <main className={`main ${page === "assistant" ? "assistant-main" : ""}`} inert={!entered ? true : undefined} id="main-content" tabIndex={-1}>
-                <header className="topbar"><button className="mobile-menu icon-button" aria-label={navOpen ? "Закрыть навигацию" : "Открыть навигацию"} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><Icon name={navOpen ? "close" : "menu"}/></button>
+                <header className="topbar"><button type="button" className="mobile-menu icon-button" aria-label={navOpen ? "Закрыть навигацию" : "Открыть навигацию"} aria-controls="workspace-navigation" aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><Icon name={navOpen ? "close" : "menu"}/></button>
+                    {page === "assistant" && <button type="button" className="assistant-nav-toggle icon-button"
+                        aria-controls="workspace-navigation" aria-expanded={!assistantNavCollapsed}
+                        aria-label={assistantNavCollapsed ? "Показать боковое меню" : "Свернуть боковое меню"}
+                        title={assistantNavCollapsed ? "Показать боковое меню" : "Свернуть боковое меню"}
+                        onClick={() => setAssistantNavCollapsed(value => !value)}>
+                        <Icon name="menu"/>
+                    </button>}
                     <h1 key={page}>
                         {navigation.find((i) => i.id === page)?.title || "Панель"}
                     </h1>
@@ -751,7 +777,7 @@ function Workspace({ token, onLogout }) {
                         <button className="ghost-btn" onClick={() => selectAudit(auditNotice.id)}>Открыть проверку</button>
                     </div>}
                     {error && <div className="error" role="alert">{error}</div>}
-                    {page === "assistant" && me && <Assistant owner={me.id} showcase={me.showcase} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); }} currentSessionId={activeAudit?.shared ? null : currentSessionId} auditSessions={auditSessions.filter(item => !item.is_shared)} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
+                    {page === "assistant" && me && <Assistant owner={me.id} showcase={me.showcase} onPrivacySettings={() => setPage("settings")} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); await loadPolicies(); }} currentSessionId={activeAudit?.shared ? null : currentSessionId} auditSessions={auditSessions.filter(item => !item.is_shared)} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
                     {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={department => { setStationFilter({department}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (
@@ -820,7 +846,8 @@ function Workspace({ token, onLogout }) {
                                     </div>
                                     <div className="chips">
                                         {list.slice(0, 36).map((r, k) => (
-                                            <span
+                                            <button
+                                                type="button"
                                                 key={r.id}
                                                 className={`mini ${
                                                     r.status === "Готов"
@@ -832,8 +859,8 @@ function Workspace({ token, onLogout }) {
                                                 style={{ "--k": k }}
                                                 onClick={() => setSelected(r)}
                                             >
-                        {r.id.slice(4)}
-                      </span>
+                                                {r.id}
+                                            </button>
                                         ))}
                                         {list.length > 36 && (
                                             <span className="more">+{list.length - 36}</span>
@@ -881,7 +908,7 @@ function Workspace({ token, onLogout }) {
                             </Panel>
                             <DepartmentReport rows={rows} audit={activeAudit} />
                             {activeAudit?.shared && <p className="muted">К этой проверке открыт доступ для просмотра.</p>}
-                            {activeAudit && !activeAudit.shared && canEdit && <AuditAccess key={activeAudit.id} auditId={activeAudit.id} />}
+                            {activeAudit && !activeAudit.shared && canShareAudits && <AuditAccess key={activeAudit.id} auditId={activeAudit.id} />}
                             <Panel title="Что сделать">
                                 <ol className="recs">
                                     <li>
@@ -920,7 +947,8 @@ function Workspace({ token, onLogout }) {
             </main>
 
             {selected && (
-                <WorkstationModal selected={selected} onClose={() => setSelected(null)} />
+                <WorkstationModal key={selected?.id} selected={selected} onClose={() => setSelected(null)}
+                    onSave={canEdit && activeAudit && !activeAudit.shared && selected?.fromBackend ? saveWorkstation : undefined} />
             )}
         </div>
     );

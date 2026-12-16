@@ -185,11 +185,11 @@ export function DiagramViewer({ auth, chatId, revisionId, workstation, onExpired
       <label>Вид <select aria-label="Вид схемы" value={index} onChange={event => { setIndex(Number(event.target.value)); fit(); }}>
         {scene.pages.map((item, n) => <option key={item.id} value={n}>{item.title}</option>)}
       </select></label></div>
-    <svg ref={drawing} role={(page.id === "migration-map" && renderEvidence) || page.boxes.some(item => item.link_page) ? "group" : "img"} aria-label={`Схема миграции · ${page.title}`} tabIndex={0}
+    <svg ref={drawing} data-fitted={zoom === 1 && !fullscreen} role={(page.id === "migration-map" && renderEvidence) || page.boxes.some(item => item.link_page) ? "group" : "img"} aria-label={`Схема миграции · ${page.title}`} tabIndex={0}
       viewBox={`${view.x} ${view.y} ${width} ${height}`} style={{ background: page.background ?? scene.background, height: 'auto', aspectRatio: `${page.width} / ${page.height}` }}
       onKeyDown={event => { const keys: Record<string, number[]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
         if (keys[event.key]) { event.preventDefault(); const [x, y] = keys[event.key]; setPan(old => ({ x: old.x + x * width / 10, y: old.y + y * height / 10 })); } }}
-      onPointerDown={event => { if (event.button !== 0) return; const rect = event.currentTarget.getBoundingClientRect();
+      onPointerDown={event => { if (event.button !== 0 || (event.pointerType === "touch" && zoom === 1 && !fullscreen)) return; const rect = event.currentTarget.getBoundingClientRect();
         drag.current = { x: event.clientX, y: event.clientY, px: pan.x, py: pan.y, scale: Math.min(rect.width / width, rect.height / height) }; event.currentTarget.setPointerCapture(event.pointerId); }}
       onPointerMove={event => { const d = drag.current; if (d) setPan({ x: d.px - (event.clientX - d.x) / d.scale, y: d.py - (event.clientY - d.y) / d.scale }); }}
       onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>

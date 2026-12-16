@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { request } from './client';
 
-export default function MaterialsPanel({ chatId, onSearch, busy }) {
+export default function MaterialsPanel({ chatId, onSearch, onUploaded, busy, compact = false }) {
   const [materials,setMaterials]=useState(null);
   const [query,setQuery]=useState('');
   const [failure,setFailure]=useState('');
@@ -15,14 +15,31 @@ export default function MaterialsPanel({ chatId, onSearch, busy }) {
     return ()=>controller.abort();
   },[path,retry]);
   const upload=async event=>{
-    const file=event.target.files[0];event.target.value='';if(!file)return;
-    const data=new FormData();data.set('file',file);setUploading(true);setFailure('');
-    try { const row=await request(path,{method:'POST',body:data});setMaterials(old=>old?.some(entry=>entry.id===row.id)?old:[row,...(old||[])]); }
-    catch(error){setFailure(error.message);} finally{setUploading(false);}
+    const files=Array.from(event.target.files);
+    event.target.value='';
+    if(!files.length)return;
+    setUploading(true);
+    setFailure('');
+    const failures=[];
+    let saved=false;
+    for(const file of files){
+      const data=new FormData();
+      data.set('file',file);
+      try {
+        const row=await request(path,{method:'POST',body:data});
+        setMaterials(old=>old?.some(entry=>entry.id===row.id)?old:[row,...(old||[])]);
+        saved=true;
+      } catch(error) {
+        failures.push(`${file.name} — ${error.message}`);
+      }
+    }
+    setFailure(failures.join(' · '));
+    setUploading(false);
+    if(saved)onUploaded?.();
   };
   return <section className="conditions-panel materials-panel">
-    <h2>Материалы проекта</h2><p className="muted">Добавьте внутренние инструкции в TXT или Markdown. Поиск в материалах выполняется на сервере проекта.</p>
-    <label className="upload-action">{uploading?'Сохраняем…':'Добавить материал'}<input aria-label="Добавить материал TXT или Markdown" type="file" accept=".txt,.md" disabled={uploading} onChange={upload}/></label>
+    {!compact&&<h2>Материалы проекта</h2>}<p className="muted">Добавьте инструкции в TXT или Markdown. Поиск выполняется на сервере проекта. В режиме внешней модели релевантные фрагменты могут войти в запрос.</p>
+    <label className="upload-action">{uploading?'Сохраняем…':'Добавить материалы'}<input aria-label="Добавить материалы TXT или Markdown" type="file" accept=".txt,.md" multiple disabled={busy||uploading} onChange={upload}/></label>
     {failure&&<p role="alert">{failure} {!materials&&<button className="text-button" onClick={()=>setRetry(n=>n+1)}>Повторить</button>}</p>}
     {!materials&&!failure&&<p role="status">Загружаем список материалов…</p>}
     {materials?.length===0&&<p>В проекте пока нет материалов.</p>}

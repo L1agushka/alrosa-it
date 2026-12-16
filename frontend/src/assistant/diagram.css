@@ -13,6 +13,32 @@
 .diagram-column:has(.diagram-viewer) .diagram-viewer>svg { height:auto; }
 .diagram-toolbar button,.diagram-toolbar select { min-height:44px; }
 
+.chat-diagram-card {
+  min-width:0;
+  margin-block:20px;
+  padding:14px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--panel);
+  scroll-margin-block-start:12px;
+}
+.chat-diagram-header,.chat-diagram-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.chat-diagram-header { justify-content:space-between; }
+.chat-diagram-header h3 { margin:3px 0 0; font-size:17px; overflow-wrap:anywhere; }
+.chat-diagram-version { color:var(--ice); font-size:13px; font-weight:700; }
+.chat-diagram-actions { margin-top:12px; }
+.chat-diagram-actions .revision-select { min-width:0; flex:1 1 200px; }
+.chat-diagram-card select { min-width:0; max-width:100%; text-overflow:ellipsis; }
+.chat-diagram-card .diagram-viewer>svg { max-height:480px; }
+.chat-diagram-card .diagram-rule-table { max-width:100%; overflow:auto; }
+@media(max-width:760px) {
+  .chat-diagram-card { padding:10px; }
+  .chat-diagram-card .diagram-toolbar label { width:100%; margin-left:0; }
+  .chat-diagram-card .diagram-toolbar select { flex:1; }
+  .chat-diagram-card .diagram-viewer>svg[data-fitted="true"] { touch-action:pan-y; }
+  .chat-diagram-actions button { flex:1 1 auto; white-space:normal; }
+}
+
 .migration-map-node { cursor: pointer; }
 .decision-readable { display:none; }
 @media (max-width:760px) {

@@ -123,11 +123,22 @@ class AssistantRepository:
             .join(Workstation, Workstation.id == Assessment.workstation_id)
             .where(Workstation.audit_session_id == audit_id).group_by(AssessmentBlocker.message)
             .order_by(func.count(AssessmentBlocker.id).desc()).limit(15)).all()
-        distribution = self.db.execute(select(Workstation.department, Assessment.status, func.count(Workstation.id))
+        distribution = self.db.execute(select(Workstation.department, Assessment.status, Assessment.wave, func.count(Workstation.id))
             .outerjoin(Assessment, Assessment.workstation_id == Workstation.id)
             .where(Workstation.audit_session_id == audit_id)
-            .group_by(Workstation.department, Assessment.status)
-            .order_by(Workstation.department, Assessment.status)).all()
+            .group_by(Workstation.department, Assessment.status, Assessment.wave)
+            .order_by(Workstation.department, Assessment.status, Assessment.wave)).all()
+        status_counts: dict[tuple[str, str], int] = {}
+        wave_counts = dict.fromkeys(("wave_1", "wave_2", "wave_3", "unassigned"), 0)
+        department_waves: dict[str, dict[str, int]] = {}
+        for name, status, wave, count in distribution:
+            department = name or "Без подразделения"
+            status_key = (department, status.value if status else "unassessed")
+            status_counts[status_key] = status_counts.get(status_key, 0) + count
+            wave_key = f"wave_{wave}" if wave in (1, 2, 3) else "unassigned"
+            wave_counts[wave_key] += count
+            counts = department_waves.setdefault(department, dict.fromkeys(wave_counts, 0))
+            counts[wave_key] += count
         target_breakdown = self.db.execute(
             select(OperatingSystem.name, func.count(Assessment.id))
             .select_from(Workstation)
@@ -148,8 +159,14 @@ class AssistantRepository:
                 "target_os_breakdown": [{"name": name, "count": count} for name, count in target_breakdown],
                 "groups": [{"name": name, "count": count} for name, count in groups],
                 "software_issues": [{"reason": message, "occurrences": count} for message, count in issues],
-                "distribution": [{"department": name or "Без подразделения", "status": status.value if status else "unassessed", "count": count}
-                                 for name, status, count in distribution],
+                "distribution": [{"department": department, "status": status, "count": count}
+                                 for (department, status), count in status_counts.items()],
+                "wave_counts": wave_counts,
+                "department_wave_counts": [{"department": name, **counts}
+                                           for name, counts in department_waves.items()],
+                "saved_blocker_rules": [{"department": name, "pattern": rule["pattern"], "reason": rule["note"]}
+                    for name, policy in (audit.rule_basis or {}).get("policies", {}).items()
+                    for rule in policy.get("rules", []) if rule.get("status") == "blocker"],
                 "obstacles": [{"reason": message, "workstations": count} for message, count in obstacles],
                 "notice": "Сохранённая проверка. Рабочие сценарии и полноту совместимости нужно подтвердить."}
 
@@ -242,10 +259,11 @@ class AssistantRepository:
             if pending.created_at > datetime.utcnow() - timedelta(seconds=timeout):
                 raise AuditError("conversation_busy", "Ответ ещё формируется. Дождитесь завершения", 409)
             pending.status, pending.error_code = "failed", "request_interrupted"
-        if registry_model and settings.deployment_mode == "showcase":
+        showcase_turn_limit = settings.showcase_registry_turn_limit
+        if registry_model and settings.deployment_mode == "showcase" and showcase_turn_limit > 0:
             turns = self.db.scalar(select(func.count()).select_from(AssistantTurn)
                 .join(Conversation).where(Conversation.owner_id == owner_id, AssistantTurn.registry_model.is_(True)))
-            if turns >= settings.showcase_registry_turn_limit:
+            if turns >= showcase_turn_limit:
                 raise AuditError("showcase_model_limit", "Лимит запросов модели для этой демосессии исчерпан", 429)
         self.allocate_budget(budget, cost, limit)
         row = AssistantTurn(id=str(uuid4()), conversation_id=conversation_id,

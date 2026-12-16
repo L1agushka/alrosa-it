@@ -15,8 +15,10 @@ from ..schemas.audit import (
     WorkstationUploadResult,
 )
 from ..schemas.audit_comparison import AuditComparison, ComparisonFilter
+from ..schemas.assistant import InventoryChange, InventorySelector, InventoryUpdates
 from .audit_comparison import compare_audits
 from .parser import ParserError, parse_audit_file
+from .inventory_edits import propose
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 
@@ -135,7 +137,7 @@ class AuditService:
     def stage_import(self, command: ImportAudit, items: tuple[InventoryItem, ...], *, source_audit_id: int | None = None) -> AuditUploadResponse:
         """Stage inside a caller-owned transaction when composing use cases."""
         context = self.uow.audits.load_context(
-            command.target_os, {item.department for item in items}
+            command.target_os, {item.department for item in items}, command.creator_id,
         )
         results = tuple(
             evaluate(
@@ -172,7 +174,8 @@ class AuditService:
         )
         return response
 
-    def recheck(self, audit_id: int, creator_id: int, *, admin: bool, target_os: str | None) -> AuditUploadResponse:
+    def recheck(self, audit_id: int, creator_id: int, *, admin: bool, target_os: str | None,
+                workstation_id: str | None = None, updates: InventoryUpdates | None = None) -> AuditUploadResponse:
         with self.uow:
             source = self.get(audit_id, None if admin else creator_id)
             if not source.workstations:
@@ -181,6 +184,11 @@ class AuditService:
                 row.workstation_ext_id, row.department or "Общий", row.ram_gb, row.cpu_cores,
                 row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os,
             ) for row in source.workstations)
+            if workstation_id is not None and updates is not None:
+                change = InventoryChange(reason="Ручная правка", selector=InventorySelector(workstation_ids=[workstation_id]), updates=updates)
+                items, preview = propose(items, [change])
+                if not preview["affected_rows"]:
+                    raise AuditError("no_changes", "Значения рабочего места не изменились", 422)
             command = ImportAudit(b"", source.filename, target_os or source.target_os_name, creator_id)
             return self.stage_import(command, items, source_audit_id=source.id)
 

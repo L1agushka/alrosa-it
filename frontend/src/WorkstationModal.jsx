@@ -1,8 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StatusBadge } from "./ui";
 
-export default function WorkstationModal({ selected, onClose }) {
+export default function WorkstationModal({ selected, onClose, onSave }) {
   const dialog = useRef(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   useEffect(() => {
     if (!selected) return;
     const previous = document.activeElement;
@@ -23,6 +25,27 @@ export default function WorkstationModal({ selected, onClose }) {
   if (!selected) return null;
   const software = selected.installed || selected.installed_software || [];
   const blockers = selected.blockers || [];
+  async function save(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(selected.id, {
+        department: fields.get("department").trim(),
+        user_fullname: fields.get("user_fullname").trim() || null,
+        current_os: fields.get("current_os").trim() || null,
+        ram_gb: Number(fields.get("ram_gb")),
+        cpu_cores: Number(fields.get("cpu_cores")),
+        disk_gb: Number(fields.get("disk_gb")),
+        installed_software: fields.get("installed_software").split(/[;\n]/).map(name=>name.trim()).filter(Boolean),
+      });
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setSaving(false);
+    }
+  }
   return <div className="modal-overlay" onClick={onClose}>
     <section ref={dialog} className="modal audit-details" role="dialog" aria-modal="true" aria-labelledby="station-title" tabIndex={-1} onClick={e=>e.stopPropagation()}>
       <header className="modal-header"><div><h2 id="station-title">{selected.id}</h2><p>{selected.department} · {selected.user}</p></div><button className="ghost-btn" onClick={onClose}>Закрыть</button></header>
@@ -38,6 +61,22 @@ export default function WorkstationModal({ selected, onClose }) {
       {blockers.length ? <ul className="station-blockers">{blockers.map((b,i)=><li key={i}><strong>{b.type || "Ограничение"}</strong><p>{b.text || String(b)}</p></li>)}</ul> : <p className="preview-note">В сохранённой проверке замечаний нет.</p>}
       <h3>Установленные программы · {software.length}</h3>
       {software.length ? <ul className="station-software">{software.map((name,i)=><li key={i}>{name}</li>)}</ul> : <p>Список программ не передан в реестре.</p>}
+      {onSave && <details className="conditions-panel workstation-edit">
+        <summary>Редактировать рабочее место</summary>
+        <form className="conditions-form" onSubmit={save}>
+          <fieldset disabled={saving}>
+            <label>Подразделение<input name="department" defaultValue={selected.department} maxLength={255} required /></label>
+            <label>Сотрудник<input name="user_fullname" defaultValue={selected.user === "—" ? "" : selected.user} maxLength={255} /></label>
+            <label>Текущая ОС<input name="current_os" defaultValue={selected.os} maxLength={100} /></label>
+            {[[ "ram_gb", "ОЗУ, ГБ", selected.ram ], [ "cpu_cores", "Ядра процессора", selected.cores ], [ "disk_gb", "Диск, ГБ", selected.disk ]].map(([name,label,initial]) =>
+              <label key={name}>{label}<input name={name} type="number" min={0} max={1048576} step={1} defaultValue={initial} required /></label>)}
+            <label>Установленные программы<textarea name="installed_software" rows={3} defaultValue={software.join("\n")} /></label>
+          </fieldset>
+          {error && <p role="alert">{error}</p>}
+          <p className="preview-note">Сохраним новую проверку с пересчитанной готовностью. Исходный снимок останется в истории.</p>
+          <button className="primary-btn" disabled={saving}>{saving ? "Сохраняем…" : "Сохранить и пересчитать"}</button>
+        </form>
+      </details>}
     </section>
   </div>;
 }

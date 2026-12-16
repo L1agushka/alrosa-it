@@ -1,6 +1,6 @@
 """Migration-specific replacement for Sinoniks Requirements19, not a prompt alias."""
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .audit import AuditSessionSummary
@@ -96,6 +96,22 @@ class InventoryChange(StrictModel):
     updates: InventoryUpdates
 
 
+class InventoryAddition(StrictModel):
+    workstation_id: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    department: str = Field(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f]+$")
+    current_os: str = Field(min_length=1, max_length=100)
+    ram_gb: int = Field(ge=0, le=1048576, strict=True)
+    cpu_cores: int = Field(ge=1, le=1048576, strict=True)
+    disk_gb: int = Field(ge=0, le=1048576, strict=True)
+    installed_software: list[Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^;\x00-\x1f\x7f]+$")]] = Field(max_length=200)
+
+
+class BlockerProposal(StrictModel):
+    department: str = Field(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f]+$")
+    software_name: str = Field(min_length=2, max_length=120, pattern=r"^[^\x00-\x1f\x7f]+$")
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class ProposedPlanStep(StrictModel):
     title: str = Field(min_length=1, max_length=120)
     owner: str = Field(default="", max_length=100)
@@ -126,7 +142,15 @@ class MigrationAnswer(StrictModel):
     actions: list[str] = Field(default_factory=list, max_length=12)
     diagram: MigrationDiagram | None = None
     changes: list[InventoryChange] = Field(default_factory=list, max_length=5)
+    additions: list[InventoryAddition] = Field(default_factory=list, max_length=5)
+    blocker_proposal: BlockerProposal | None = None
     plan_proposal: PlanProposal | None = None
+
+    @model_validator(mode="after")
+    def separate_blocker(self):
+        if self.blocker_proposal and (self.changes or self.additions):
+            raise ValueError("Propose one software blocker separately from inventory edits")
+        return self
 
 
 class ConversationCreate(StrictModel):
@@ -215,6 +239,8 @@ class TurnRead(BaseModel):
 
 class ApplyChanges(StrictModel):
     expected_base_audit_id: int = Field(gt=0)
+    employee_names: dict[str, Annotated[str, Field(max_length=255, pattern=r"^[^\x00-\x1f\x7f]*$")]] = Field(default_factory=dict, max_length=5)
+    policy_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class AuditTargetCount(StrictModel):

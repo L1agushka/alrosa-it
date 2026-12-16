@@ -17,16 +17,6 @@ from .audit import AuditService, ImportAudit
 GUEST_DOMAIN = "@guests.example.com"
 GUEST_ALLOCATION_LOCK = 374139281
 TARGET = "Astra Linux Special Edition 1.7"
-GUIDE_NAME = "Учебный регламент.md"
-GUIDE_TEXT = """# Проверки перед переходом
-
-Офис. После обновления ОЗУ на DEMO-002 проверьте открытие учебной ведомости в LibreOffice, экспорт в PDF и печать. Запишите результат в план перехода.
-
-Бухгалтерия. Для 1С проверьте запуск, подключение к учебной базе и формирование отчёта. Для КриптоПро CSP проверьте подпись тестового документа.
-
-Инженеры. Для САПР откройте учебный чертёж, проверьте редактирование слоёв и экспорт. Отдельно подтвердите совместимость используемых форматов.
-"""
-
 PROFILES = (
     ("Офис", 16, 8, 256, ("LibreOffice", "Mozilla Firefox")),
     ("Офис", 2, 4, 120, ("LibreOffice",)),
@@ -57,9 +47,11 @@ def open_guest_workspace(db: Session) -> int:
         count = db.scalar(select(func.count()).select_from(User))
         if count >= settings.showcase_guest_limit:
             raise AuditError("showcase_full", "Все места на демонстрации заняты", 429)
+        model_available = bool(settings.assistant_budget_usd > 0 and registry_model_endpoint())
         user = User(
             email=f"guest-{token_urlsafe(16).lower()}{GUEST_DOMAIN}", full_name="Гость демонстрации",
             hashed_password=_unusable_password_hash(), role=UserRole.viewer, is_active=True,
+            llm_privacy_mode=not model_available, llm_registry_access=model_available,
         )
         db.add(user)
         db.flush()

@@ -46,7 +46,10 @@ services:
 
   frontend:
     restart: unless-stopped
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_SHOWCASE_LOGIN_REQUIRED: ${SHOWCASE_LOGIN_REQUIRED:-false}
     ports:
       - "${SHOWCASE_BIND:-127.0.0.1}:${SHOWCASE_PORT:-8088}:80"
     depends_on:

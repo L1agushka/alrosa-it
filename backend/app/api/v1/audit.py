@@ -6,11 +6,12 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
 from ...core.database import get_db
-from ...dependencies.auth import require_analyst, require_viewer
+from ...dependencies.auth import require_analyst, require_audit_revision, require_viewer
 from ...models import User
 from ...repositories.audit import AuditUnitOfWork
 from ...schemas.audit import AuditAccessEventRead, AuditGrantCreate, AuditGrantRead, AuditRecheckRequest, AuditSessionListItem, AuditSessionRead, AuditUploadResponse
 from ...schemas.audit_comparison import AuditComparison, ComparisonQuery
+from ...schemas.assistant import InventoryUpdates
 from ...schemas.errors import ErrorEnvelope
 from ...services.audit import AuditService, ImportAudit, MAX_FILE_BYTES
 
@@ -29,6 +30,7 @@ def get_audit_service(db: Annotated[Session, Depends(get_db)]) -> AuditService:
 Service = Annotated[AuditService, Depends(get_audit_service)]
 Viewer = Annotated[User, Depends(require_viewer)]
 Analyst = Annotated[User, Depends(require_analyst)]
+InventoryEditor = Annotated[User, Depends(require_audit_revision)]
 
 
 @router.post(
@@ -36,7 +38,7 @@ Analyst = Annotated[User, Depends(require_analyst)]
 )
 def upload_audit_file(
     service: Service,
-    current: Analyst,
+    current: InventoryEditor,
     file: UploadFile = File(...),
     target_os: str = Form("Astra Linux Special Edition 1.7"),
 ) -> AuditUploadResponse:
@@ -87,8 +89,15 @@ def revoke_audit_access(session_id: int, user_id: int, service: Service, current
 
 
 @router.post("/history/{session_id}/recheck", response_model=AuditUploadResponse, status_code=201)
-def recheck_audit(session_id: int, command: AuditRecheckRequest, service: Service, current: Analyst) -> AuditUploadResponse:
+def recheck_audit(session_id: int, command: AuditRecheckRequest, service: Service, current: InventoryEditor) -> AuditUploadResponse:
     return service.recheck(session_id, current.id, admin=current.role.value == "admin", target_os=command.target_os)
+
+
+@router.patch("/history/{session_id}/workstations/{workstation_id:path}", response_model=AuditUploadResponse, status_code=201)
+def edit_workstation(session_id: int, workstation_id: str, updates: InventoryUpdates,
+                     service: Service, current: InventoryEditor) -> AuditUploadResponse:
+    return service.recheck(session_id, current.id, admin=current.role.value == "admin", target_os=None,
+                           workstation_id=workstation_id, updates=updates)
 
 
 @router.post("/history/{session_id}/comparison", response_model=AuditComparison)
