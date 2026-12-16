@@ -58,12 +58,12 @@ export function Waves({waves,onPick,exportReport,onPlan}) {
         <div className="panel-header"><div><h3>{i===3?'Без оценки':name}</h3><p>{labels[i]}</p></div>
         <button className="text-button" disabled={!list.length} onClick={()=>exportReport(list,i+1)} aria-label={'Скачать CSV · '+name}>CSV</button></div>
         <p><b>{list.length} ПК</b>{total>0 && ' · '+Math.round(100*list.length/total)+'% выборки'}</p>
-        {list.length>0 && <p className="wave-advice">{reasons(list)[0]?.[0] || (i===0?'Проверьте рабочие сценарии.':'Повторите проверку.')}</p>}
         <div className={table?'wave-list':'chips'}>{list.slice(0,expanded[i] ? list.length : visibleLimit).map(r=>
           <button type="button" key={r.id} className={table?'wave-record':'mini '+['ok','warn','bad','warn'][i]} onClick={()=>onPick(r)}>
             {r.id}{table&&<><span>{r.department}</span><span>{r.blockers.map(b=>b.text).join(' · ')||'Замечаний нет'}</span></>}
           </button>)}</div>
         {list.length>visibleLimit&&<button className="text-button" onClick={()=>setExpanded({...expanded,[i]:!expanded[i]})}>{expanded[i]?'Свернуть':'Показать все · '+list.length}</button>}
+        {list.length>0 && <p className="wave-advice">{reasons(list)[0]?.[0] || (i===0?'Проверьте рабочие сценарии.':'Повторите проверку.')}</p>}
       </div>)}</section>
   </>;
 }

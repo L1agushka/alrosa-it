@@ -17,7 +17,7 @@ export default function SoftwareCatalog({compatibility = [], rules = [], targetO
          status === "review" && !native && !blocked);
     });
   },[compatibility,rules,targetOs,search,status]);
-  return <div>
+  return <div className="compat-catalog">
     <p>Условия ПО для группы «{group}». Локальные правила имеют приоритет над базовым каталогом. Соответствия требуют проверки конкретных версий.</p>
     <div className="tools" style={{marginBottom:16}}>
       <input className="search" aria-label="Поиск в каталоге ПО" placeholder="Поиск программы или аналога" value={search} onChange={e=>setSearch(e.target.value)} />

@@ -11,7 +11,7 @@ function Card({ w, i, onPick }) {
         <span className="wc-id">{w.id}</span>
         <span className="wc-status"><i />{w.status}</span>
       </div>
-      <div className="wc-user"><strong>{w.user}</strong><span>{w.department}</span></div>
+      <div className="wc-user">{w.user && w.user!=="—" ? <><strong>{w.user}</strong><span>{w.department}</span></> : <strong>{w.department}</strong>}</div>
       <div className="wc-body">
         <span>ОЗУ <b>{w.ram} ГБ</b> · Ядра <b>{w.cores}</b></span>
         <span>ПО в реестре <b>{w.programs}</b> · Замечаний <b>{w.blockers.length}</b></span>

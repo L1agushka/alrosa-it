@@ -29,19 +29,19 @@ export default function MLAnalytics({ fleet = [], sessionId, onPick }) {
   const model = data?.inference_mode === "model";
   const uncertain = (data?.workstations || []).filter(w => w.data_quality.some(t => t.includes("отсутствовало") || t.includes("вне диапазона"))).length;
   return <div className="ml-view">
-    <p className="page-intro">Оцените, какие рабочие места требуют дополнительной проверки перед переходом. Прогноз ML дополняет аудит; волны перехода определяются правилами групп.</p>
-    <Panel title="Сценарий подготовки" hint="Выберите предполагаемые изменения. Сервер повторно рассчитает прогноз той же моделью; реестр и результаты аудита сохранятся.">
+    <p className="page-intro">Прогноз помогает выбрать ПК для дополнительной проверки. Волну перехода определяют правила группы.</p>
+    <Panel title="Сценарий подготовки" hint="Выберите изменения, чтобы сравнить риск до и после подготовки. Реестр останется прежним.">
       <div className="scenario-options">{options.map(([key, title]) => <label key={key}><input type="checkbox" checked={scenario[key]} onChange={e => setScenario({...scenario, [key]:e.target.checked})} />{title}</label>)}</div>
-      <p className="preview-note">Замена ПО означает предположение о совместимом решении. Её ещё нужно проверить в рабочих сценариях.</p>
+      <p className="preview-note">При замене ПО прогноз предполагает совместимость. Проверьте её на рабочих задачах.</p>
     </Panel>
     {loading && <p role="status">Рассчитываем прогноз…</p>}
     {error && <div role="alert" className="error">{error} <button className="ghost-btn" onClick={() => setRetry(retry + 1)}>Повторить</button></div>}
     {!loading && data?.available && <>
       <div className="notice" role="status"><strong>{model ? data.model_name : "Резервный индекс: модель недоступна"}</strong><p>{model ? data.data_notice : "Показан упрощённый индекс по признакам. Метрики обученной модели к нему неприменимы."}</p></div>
       {model && uncertain > 0 && <p className="quality-warning"><strong>{uncertain} из {s.total_analyzed} рабочих мест отличаются от обучающей выборки.</strong> Проверьте допущения в таблице. Для этих записей прогноз особенно неопределён.</p>}
-      <div className="ml-metrics">
-        <div><span>Средняя оценка по парку</span><strong>{s.fleet_risk_index}%</strong><small>До сценария: {data.baseline_summary.fleet_risk_index}%</small></div>
-        <div><span>Высокая оценка риска</span><strong>{s.high_risk_count}</strong><small>Порог от {data.risk_thresholds.high}%</small></div>
+      <div className="ml-metrics" aria-label="Результаты прогноза">
+        <div><span>Средний риск по парку</span><strong>{s.fleet_risk_index}%</strong><small>До сценария: {data.baseline_summary.fleet_risk_index}%</small></div>
+        <div><span>ПК с высоким риском</span><strong>{s.high_risk_count}</strong><small>Порог от {data.risk_thresholds.high}%</small></div>
         <div><span>Проверено рабочих мест</span><strong>{s.total_analyzed}</strong><small>Проверка №{sessionId}</small></div>
       </div>
       {model && <details><summary>Как проверена модель · метрики и ограничения</summary><Panel title="Проверка прогноза" hint="Эти показатели характеризуют синтетический тест, а не точность на реальных инцидентах АЛРОСА.">
@@ -52,7 +52,7 @@ export default function MLAnalytics({ fleet = [], sessionId, onPick }) {
       <Panel title="Рабочие места для проверки" hint="Изменение показано в процентных пунктах. Низкий риск не снимает блокирующее ПО.">
         <label className="field-label" htmlFor="ml-search">Найти рабочее место или группу</label>
         <input id="ml-search" className="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Номер компьютера или подразделение" />
-        <div className="table-scroll"><table className="ml-table"><thead><tr><th>Рабочее место / группа</th><th>До → сценарий</th><th>Изменение</th><th>Волна аудита</th><th>Наблюдаемые признаки</th></tr></thead><tbody>{rows.map(w => <tr key={w.workstation_id}><td><button className="text-button" onClick={() => { const item = fleet.find(f => f.id === w.workstation_id); if(item) onPick(item); }}>{w.workstation_id}</button><small>{w.department}</small></td><td>{w.baseline_probability}% → <b>{w.incident_probability}%</b><small>{w.risk_level}</small></td><td>{w.risk_change_pp > 0 ? "+" : ""}{w.risk_change_pp} п.п.</td><td>{w.audit_wave ?? "—"}</td><td>{w.key_risk_factor}<details><summary>Данные и допущения</summary><ul>{w.data_quality.map((text,i) => <li key={i}>{text}</li>)}</ul>{w.actions.length > 0 && <p>Сценарий: {w.actions.join(", ")}</p>}</details></td></tr>)}</tbody></table>{!rows.length && <p className="empty">По этому запросу рабочих мест нет.</p>}</div>
+        <div className="table-scroll"><table className="ml-table"><thead><tr><th>Рабочее место / группа</th><th>До → сценарий</th><th>Изменение</th><th>Волна аудита</th><th>Наблюдаемые признаки</th></tr></thead><tbody>{rows.map(w => <tr key={w.workstation_id}><td><button className="text-button" onClick={() => { const item = fleet.find(f => f.id === w.workstation_id); if(item) onPick(item); }}>{w.workstation_id}</button><small>{w.department}</small></td><td data-label="Риск"><span>{w.baseline_probability}% → <b>{w.incident_probability}%</b></span><small>{w.risk_level}</small></td><td data-label="Изменение">{w.risk_change_pp > 0 ? "+" : ""}{w.risk_change_pp} п.п.</td><td data-label="Волна">{w.audit_wave ?? "—"}</td><td>{w.key_risk_factor}<details><summary>Данные и допущения</summary><ul>{w.data_quality.map((text,i) => <li key={i}>{text}</li>)}</ul>{w.actions.length > 0 && <p>Сценарий: {w.actions.join(", ")}</p>}</details></td></tr>)}</tbody></table>{!rows.length && <p className="empty">По этому запросу рабочих мест нет.</p>}</div>
       </Panel>
 
     </>}

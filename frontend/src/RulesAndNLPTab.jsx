@@ -388,20 +388,17 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
   const activeStatusCfg = statusOptions.find((s) => s.value === customStatus) || statusOptions[1];
 
   return (
-      <div style={{ display: "grid", gap: "24px" }}>
-        {canEdit && <div className="rules-file-actions">
-          <button type="button" className="primary-btn" disabled={busy} onClick={() => {
+      <div className="rules-workspace">
+        <Panel
+            title="Проверка названия ПО"
+            hint="Найдите программу и задайте правило для выбранной группы"
+            action={canEdit && <button type="button" className="ghost-btn" disabled={busy} onClick={() => {
             if (!editing) setEditing({status:"blocker", severity:"blocker", weight:100});
             requestAnimationFrame(() => {
               manualRuleForm.current?.scrollIntoView({block:"start"});
               manualRuleForm.current?.elements.namedItem("software_name")?.focus({preventScroll:true});
             });
-          }}>Добавить блокер</button>
-        </div>}
-        {/* 1. КЛАССИФИКАТОР */}
-        <Panel
-            title="Проверка названия ПО"
-            hint="Найдите программу и задайте правило для выбранной группы"
+          }}>Добавить блокер</button>}
         >
           {canEdit && Object.keys(publicProducts).length > 0 && (
             <details>
@@ -426,7 +423,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
               <label style={{ fontSize: "13px", color: "var(--muted)", display: "block", marginBottom: "8px" }}>
                 Название программы:
               </label>
-              <div style={{ display: "flex", gap: "10px" }}>
+              <div className="program-lookup">
                 <input
                     className="search"
                     style={{ flex: 1, background: "var(--panel-2)" }}
@@ -440,7 +437,7 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
                     style={{ padding: "8px 20px", background: "var(--ice)", color: "var(--bg)", border: "none", borderRadius: "6px", fontWeight: "700", cursor: "pointer" }}
                     onClick={() => runNlpMatch(testInput)}
                 >
-                  {nlpLoading ? "..." : "Анализ"}
+                  {nlpLoading ? "Проверяем…" : "Проверить"}
                 </button>
               </div>
 
@@ -815,12 +812,12 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
             </div>
           </form>}
           <div className="table-wrapper">
-            <table>
+            <table className="rules-table">
               <thead>
               <tr>
                 <th>Наименование ПО</th>
-                <th>Паттерн поиска</th>
-                <th>Назначенный класс ПО</th>
+                <th>Фрагмент названия</th>
+                <th>Категория</th>
                 <th style={{ textAlign: "center" }}>Статус</th>
                 <th>Рекомендованный аналог</th>
                 {canEdit && <th></th>}
@@ -840,10 +837,10 @@ export default function RulesAndNLPTab({ onRulesChanged, canEdit = false, group 
                     <td style={{ color: "var(--ok)", fontSize: "13px" }}>{r.alternative}</td>
                     {/* 🆕 Прячем кнопку удаления, если нет прав */}
                     {canEdit && (
-                        <td style={{ textAlign: "right" }}>
+                        <td className="rule-actions">
                           <button className="ghost-btn" type="button" disabled={busy || Boolean(editing)} onClick={() => setEditing(r)}>Изменить</button>
                         <button aria-label={`Удалить правило ${r.software_name}`} className="ghost-btn" style={{ padding: "3px 8px", color: "var(--bad)" }} disabled={busy || Boolean(editing)} onClick={() => handleDeleteRule(r)}>
-                            ✕
+                            <span aria-hidden="true">×</span>
                           </button>
                         </td>
                     )}

@@ -437,7 +437,7 @@ function Workspace({ token, onLogout }) {
     const canShareAudits = me?.role === "admin" || me?.role === "analyst";
     const canEdit = canShareAudits || Boolean(me?.showcase);
     const groupSelector = (
-        <div className="panel group-selector" style={{marginBottom: 20}}>
+        <div className="panel group-selector">
             <label>Группа рабочих мест
                 <select className="search" value={group} disabled={loadingPolicies} onChange={e => setGroup(e.target.value)} style={{marginLeft: 16}}>
                     {!policies.length && <option value={group}>{loadingPolicies ? "Загружаем группы…" : "Группы недоступны"}</option>}
@@ -447,7 +447,7 @@ function Workspace({ token, onLogout }) {
             {policyLoadError && <div className="inline-error" role="alert">
                 <p>{policyLoadError}</p><button className="ghost-btn" onClick={() => loadPolicies()}>Повторить загрузку групп</button>
             </div>}
-            {canEdit && <div style={{display:"flex", gap:12, marginTop:12}}>
+            {canEdit && <div className="new-group">
                 <input className="search" aria-label="Новая группа" placeholder="Название новой группы" value={newGroup} onChange={e => setNewGroup(e.target.value)} maxLength={120} />
                 <button className="ghost-btn" disabled={creatingGroup || loadingPolicies || !newGroup.trim()} onClick={async () => {
                     const name = newGroup.trim();
@@ -697,10 +697,10 @@ function Workspace({ token, onLogout }) {
                 <div className="user-card">
                     <div className="avatar">{me?.full_name?.[0] || "?"}</div>
                     <div className="user-info">
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>
-                            {me?.full_name || "Пользователь"}
+                        <div title={me?.full_name}>
+                            {me?.showcase ? "Гость" : me?.full_name || "Пользователь"}
                         </div>
-                        <span>{me?.role || ""}</span>
+                        <span>{me?.showcase ? "Демодоступ" : ({viewer:"Просмотр",analyst:"Аналитик",admin:"Администратор"}[me?.role] || me?.role)}</span>
                     </div>
                     <button
                         className="ghost-btn"
@@ -734,7 +734,7 @@ function Workspace({ token, onLogout }) {
                     <h1 key={page}>
                         {navigation.find((i) => i.id === page)?.title || "Панель"}
                     </h1>
-                    <div className="topbar-actions">{page === "assistant" ? <button className="ghost-btn" onClick={() => setPage("dashboard")}>Самостоятельный анализ<Icon name="arrow"/></button> : <button className="ghost-btn" onClick={() => askAssistant()}>Спросить ассистента<Icon name="chat"/></button>}</div>
+                    <div className="topbar-actions">{page === "assistant" ? <button className="ghost-btn" onClick={() => setPage("dashboard")}>Самостоятельный анализ<Icon name="arrow"/></button> : <button className="ghost-btn ask-context" aria-label="Спросить ассистента" title="Спросить ассистента" onClick={() => askAssistant()}><span>Спросить ассистента</span><Icon name="chat"/></button>}</div>
                 </header>
 
                 <div className="page" key={page}>

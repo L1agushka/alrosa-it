@@ -59,7 +59,7 @@ export default function PrivacySettings() {
     }
   }
 
-  return <Panel title="Данные и модели" hint="Настройка действует для вашей учётной записи во всех браузерах.">
+  return <Panel className="privacy-settings" title="Данные и модели" hint="Настройка действует для вашей учётной записи во всех браузерах.">
     <label className="privacy-toggle">
       <input type="checkbox" role="switch" checked={enabled === true}
              disabled={enabled === null || pending} onChange={event => void save("privacy", event.target.checked)} />
