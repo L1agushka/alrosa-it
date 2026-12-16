@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from './api';
 import { download } from './engine';
 import { recommendedAction } from './DepartmentReport';
@@ -136,10 +136,83 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
   </section>;
 }
 
+// Serialize writes even when the user immediately changes tabs within the app.
+const pendingPlans=new Map();
+function planStore(key,id){
+  const url='/api/v1/audit/history/'+id+'/plan';
+  let revision=0,timer,writing=false,loaded=false;
+  const store={
+    tasks:{},state:'loading',listener:null,
+    notify(state){store.state=state;store.listener?.();},
+    reset(){loaded=false;store.tasks={};store.notify('loading');},
+    async load(){
+      if(loaded){store.listener?.();return;}
+      loaded=true;
+      try{
+        await pendingPlans.get(key);
+        const response=await apiFetch(url,{cache:'no-store'});
+        if(!response.ok)throw Error();
+        const data=await response.json();
+        revision=data.revision;
+        store.tasks=data.tasks;
+        let draft;
+        try{draft=JSON.parse(sessionStorage.getItem(key));}catch{/* storage unavailable */}
+        if(draft&&data.editable){
+          store.tasks=draft.tasks??draft;
+          if((draft.revision??0)!==revision){store.notify('conflict');return;}
+          store.retry();
+        }else store.notify(data.editable?'saved':'readonly');
+      }catch{store.notify('error');}
+    },
+    update(name,field,value){
+      store.tasks={...store.tasks,[name]:{...store.tasks[name],[field]:value}};
+      store.backup();
+      store.notify('saving');
+      clearTimeout(timer);
+      timer=setTimeout(store.flush,350);
+    },
+    backup(){try{sessionStorage.setItem(key,JSON.stringify({revision,tasks:store.tasks}));}catch{/* best effort */}},
+    retry(){store.notify('saving');store.flush();},
+    flush(){
+      clearTimeout(timer);
+      if(writing||store.state!=='saving')return;
+      writing=true;
+      const write=async()=>{
+        try{
+          while(store.state==='saving'){
+            const tasks=store.tasks;
+            const res=await apiFetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,tasks})});
+            if(res.status===409){store.notify('conflict');return;}
+            if(!res.ok)throw Error();
+            revision=(await res.json()).revision;
+            if(tasks===store.tasks){
+              try{sessionStorage.removeItem(key);}catch{/* storage unavailable */}
+              store.notify('saved');
+            }else store.backup();
+          }
+        }catch{store.notify('failed');}
+        finally{writing=false;pendingPlans.delete(key);}
+      };
+      pendingPlans.set(key,write());
+    }
+  };
+  return store;
+}
+
 export function Preparation({rows,audit,owner}) {
   const key='preparation:'+owner+':'+audit.id;
-  const [plan,setPlan]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key))||{};}catch{return {};}});
-  const [warning,setWarning]=useState('');
+  const [plan,setPlan]=useState({});
+  const [state,setState]=useState('loading');
+  const [attempt,reload]=useState(0);
+  const store=useMemo(()=>planStore(key,audit.id),[key,audit.id]);
+  useEffect(()=>{
+    const show=()=>{setPlan(store.tasks);setState(store.state);};
+    store.listener=show;
+    store.load();
+    const warn=e=>{if(['saving','conflict','failed'].includes(store.state)){e.preventDefault();e.returnValue=true;}};
+    window.addEventListener('beforeunload',warn);
+    return ()=>{store.listener=null;store.flush();window.removeEventListener('beforeunload',warn);};
+  },[store,attempt]);
   const [calendar,setCalendar]=useState(false);
   const tasks=useMemo(()=>{
     const groups=new Map();
@@ -153,9 +226,7 @@ export function Preparation({rows,audit,owner}) {
   },[rows]);
   const ordered = calendar ? [...tasks].sort((a,b)=>(plan[a.name]?.date||'9999').localeCompare(plan[b.name]?.date||'9999')) : tasks;
   function update(name,field,value){
-    const next={...plan,[name]:{...plan[name],[field]:value}};
-    setPlan(next);
-    try{sessionStorage.setItem(key,JSON.stringify(next));}catch{setWarning('Не удалось сохранить черновик. Скачайте план перед выходом.');}
+    store.update(name,field,value);
   }
   function saveCalendar(){
     const escape=text=>text.replaceAll('\\','\\\\').replaceAll(';','\\;').replaceAll(',','\\,').replace(/\r?\n/g,'\\n');
@@ -176,18 +247,24 @@ export function Preparation({rows,audit,owner}) {
   }
   return <section className="preparation">
     <div className="planning-tools"><h2>Задачи по проверке №{audit.id}</h2><button className="ghost-btn" aria-pressed={calendar} onClick={()=>setCalendar(!calendar)}>{calendar?"По числу ПК":"По срокам"}</button>{ordered.some(t=>plan[t.name]?.date)&&<button className="ghost-btn" onClick={saveCalendar}>В календарь · ICS</button>}<button className="ghost-btn" onClick={save}>Скачать план</button></div>
-    <p>Черновик хранится в этой вкладке. После работ повторите проверку и сравните результаты в обзоре. Отметки не меняют волны.</p>
-    {warning&&<p role="alert">{warning}</p>}
+    <p role="status">{{saved:'План сохранён на сервере',saving:'Сохраняем изменения…',readonly:'Только просмотр',loading:'Загружаем план…',
+      conflict:'План уже изменён. Скачайте свой вариант перед загрузкой серверной версии.',
+      failed:'Не удалось сохранить план. Ваши правки остались в этой вкладке.',error:'Не удалось загрузить план.'}[state]}</p>
+    {state==='failed'&&<button className="ghost-btn" onClick={()=>store.retry()}>Сохранить ещё раз</button>}
+    {['conflict','error'].includes(state)&&<button className="ghost-btn" onClick={()=>{try{sessionStorage.removeItem(key);}catch{/* storage unavailable */}store.reset();reload(n=>n+1);}}>Загрузить с сервера</button>}
+    {['loading','error'].includes(state)?null:<>
+    <p>После работ повторите проверку. Статус задачи не меняет волну перехода.</p>
     {!tasks.length&&<p>Замечаний нет. Подтвердите рабочие сценарии с сотрудниками.</p>}
     {ordered.map(t=><section className="prep-task" key={t.name}>
       {calendar&&<strong>{plan[t.name]?.date?new Date(plan[t.name].date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}):'Без срока'}</strong>}
       <h3>{t.dept} · {t.ids.size} ПК</h3><p>{t.action}</p>
-      <div className="scenario-fields">
+      <fieldset style={{border:0,padding:0,margin:0,minWidth:0}} disabled={!["saved","saving"].includes(state)} className="scenario-fields">
         <label>Ответственный<input maxLength={100} value={plan[t.name]?.owner||''} onChange={e=>update(t.name,'owner',e.target.value)}/></label>
         <label>Срок<input type="date" value={plan[t.name]?.date||''} onChange={e=>update(t.name,'date',e.target.value)}/></label>
         <label>Статус<select value={plan[t.name]?.status||'К выполнению'} onChange={e=>update(t.name,'status',e.target.value)}>{['К выполнению','В работе','Ждёт проверки','Проверено'].map(s=><option key={s}>{s}</option>)}</select></label>
         <label className="task-check">Критерий приёмки<input maxLength={280} value={plan[t.name]?.criteria??'Замечание снято при повторной проверке'} onChange={e=>update(t.name,'criteria',e.target.value)}/></label>
-      </div><details><summary>Рабочие места</summary>{[...t.ids].join(', ')}</details>
+      </fieldset><details><summary>Рабочие места</summary>{[...t.ids].join(', ')}</details>
     </section>)}
+    </>}
   </section>;
 }

@@ -50,3 +50,11 @@ class AuditAccessEvent(Base):
     recipient_id = Column(Integer, nullable=False)
     action = Column(String(8), nullable=False)
     occurred_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class PreparationPlan(Base):
+    __tablename__ = "preparation_plans"
+
+    audit_id = Column(Integer, ForeignKey("audit_sessions.id", ondelete="CASCADE"), primary_key=True)
+    revision = Column(Integer, nullable=False)
+    tasks = Column(JSON, nullable=False)

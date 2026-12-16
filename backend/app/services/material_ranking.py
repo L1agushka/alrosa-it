@@ -74,7 +74,7 @@ def query_terms(query: str) -> tuple[set[str], set[str]]:
     terms = set(TOKEN.findall(query.casefold())) - STOP_WORDS
     return terms, {term for term in terms if any(char.isdigit() for char in term)}
 
-PROFILE = "lexical_bm25_ru_v1"
+PROFILE = "hybrid_minilm_bm25_ru_v2"
 RUSSIAN = re.compile(r"[а-яё]{4,}")
 
 
@@ -99,7 +99,7 @@ def enriched(text: str) -> str:
     return text + " " + " ".join(key for key, pattern in CONCEPT_PATTERNS.items() if pattern.search(folded))
 
 
-def rank_scores(query: str, texts: list[str]) -> list[float]:
+def lexical_scores(query: str, texts: list[str]) -> list[float]:
     """Score without using inaccessible documents in document-frequency statistics."""
     terms, identifiers = query_terms(enriched(query))
     if not terms or not texts:
@@ -171,3 +171,23 @@ def rank_scores(query: str, texts: list[str]) -> list[float]:
         # A bounded relevance score, never a probability/confidence in the answer.
         result.append(score / (1 + score))
     return result
+
+
+def rank_scores(query: str, texts: list[str]) -> list[float]:
+    from .semantic import similarities, logger
+
+    lexical = lexical_scores(query, texts)
+    terms, identifiers = query_terms(query)
+    # Mixed references such as OFF-003 must never match another workstation.
+    # Ordinary quantities such as "16 ГБ" can still use semantic retrieval.
+    if not terms or terms == identifiers or any(
+        any(c.isalpha() for c in term) and "-" in term for term in identifiers
+    ):
+        return lexical
+    try:
+        cosine = similarities(query, texts)
+    except Exception as exc:
+        logger.warning("Semantic retrieval unavailable (%s), using BM25", type(exc).__name__)
+        return lexical
+    return [0.45 * exact + 0.55 * max(0.0, semantic) if exact or semantic >= 0.52 else 0.0
+            for exact, semantic in zip(lexical, cosine, strict=True)]

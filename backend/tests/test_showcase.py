@@ -157,3 +157,38 @@ def test_restricted_context_stream(monkeypatch):
                                                                        "rules":False, "history":False}})
         events=[json.loads(line[5:]) for line in response.text.splitlines() if line.startswith("data:")]
         assert events[-1]["result"]["response"]["message"] == "Сводка готова",events
+
+
+def test_plan_persistence_and_versions(monkeypatch):
+    from app.core.config import settings
+    from conftest import browser_client
+    with browser_client() as client:
+        monkeypatch.setattr(settings, "deployment_mode", "showcase")
+        assert client.post("/api/v1/auth/showcase").status_code == 201
+        client.headers["X-CSRF-Token"] = client.cookies["csrf_token"]
+        history = "/api/v1/audit/history"
+        url = f"{history}/{client.get(history).json()[0]['id']}/plan"
+        assert client.get(url).json() == {"revision": 0, "tasks": {}, "editable": True}
+        change = {"revision": 0, "tasks": {"task": {"date": "2027-01-20", "owner": "ИТ"}}}
+        assert client.put(url, json=change).status_code == 200
+        assert client.put(url, json=change).status_code == 409
+        assert client.get(url).json()["tasks"]["task"]["owner"] == "ИТ"
+        assert client.put(url, json={"revision": 1, "tasks": {"task": {"date":"2027-02-30"}}}).status_code == 422
+        assert client.post("/api/v1/auth/showcase").status_code == 201
+        client.headers["X-CSRF-Token"] = client.cookies["csrf_token"]
+        assert client.get(url).status_code == 404
+        assert client.put(url, json=change).status_code == 404
+
+
+def test_semantic_retrieval_without_shared_words():
+    import os
+    import pytest
+    from app.services.material_ranking import rank_scores, lexical_scores
+    if not os.getenv("MD_ENCODER_DIR"):
+        pytest.skip("Needs the Docker encoder")
+    query = "Как восстановить удалённые файлы?"
+    passages = ["Возврат потерянных документов из резервной копии.", "Минимальная частота процессора."]
+    assert lexical_scores(query, passages) == [0, 0]
+    first, second = rank_scores(query, passages)
+    assert first > second
+    assert rank_scores("OFF-003", ["OFF-004"])[0] == 0

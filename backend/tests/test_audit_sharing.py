@@ -39,6 +39,11 @@ def test_owner_grants_and_revokes_only_one_saved_audit(client):
     assert owner.post(path + "/access", json={"email": email}).json() == grant.json()
     assert owner.get(path + "/access").json() == [grant.json()]
 
+    change = {"revision": 0, "tasks": {"test": {"owner": "Отдел ИТ"}}}
+    assert owner.put(path + "/plan", json=change).status_code == 200
+    shared = recipient.get(path + "/plan").json()
+    assert not shared["editable"] and shared["tasks"]["test"]["owner"] == "Отдел ИТ"
+    assert recipient.put(path + "/plan", json=change).status_code == 404
     assert recipient.get(path).json()["is_shared"] is True
     assert recipient.get("/api/v1/audit/latest").json()["id"] == audit
     assert [entry["id"] for entry in recipient.get("/api/v1/audit/history").json()] == [audit]

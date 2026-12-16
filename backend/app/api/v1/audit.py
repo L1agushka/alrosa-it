@@ -14,6 +14,7 @@ from ...schemas.audit_comparison import AuditComparison, ComparisonQuery
 from ...schemas.assistant import InventoryUpdates
 from ...schemas.errors import ErrorEnvelope
 from pydantic import BaseModel, Field
+from ...schemas.preparation import PlanUpdate, PlanView
 from ...schemas.scenarios import Scenario, ScenarioResult
 from ...services.audit import AuditService, ImportAudit, MAX_FILE_BYTES
 
@@ -97,6 +98,16 @@ class StationHistoryQuery(BaseModel):
 @router.post("/history/{session_id}/station-history")
 def station_history(session_id: int, command: StationHistoryQuery, service: Service, current: Viewer) -> list[dict]:
     return service.station_history(session_id, current.id, command.station)
+
+
+@router.get("/history/{session_id}/plan")
+def plan(session_id: int, service: Service, current: Viewer) -> PlanView:
+    return service.plan(session_id, current.id, current.role.value == "admin")
+
+
+@router.put("/history/{session_id}/plan")
+def update_plan(session_id: int, change: PlanUpdate, service: Service, current: InventoryEditor) -> PlanView:
+    return service.save_plan(session_id, None if current.role.value == "admin" else current.id, change)
 
 
 @router.post("/history/{session_id}/scenario", response_model=ScenarioResult)

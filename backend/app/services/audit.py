@@ -17,6 +17,7 @@ from ..schemas.audit import (
 from ..schemas.audit_comparison import AuditComparison, ComparisonFilter
 from ..schemas.assistant import InventoryChange, InventorySelector, InventoryUpdates
 from .audit_comparison import compare_audits
+from ..schemas.preparation import PlanUpdate, PlanView
 from ..schemas.scenarios import Scenario, ScenarioResult
 from .scenarios import simulate
 from .parser import ParserError, parse_audit_file
@@ -175,6 +176,16 @@ class AuditService:
             workstations=[upload_projection(r) for r in results],
         )
         return response
+
+    def plan(self, audit_id: int, user_id: int, admin: bool) -> PlanView:
+        row, editable = self.uow.audits.plan(audit_id, user_id, admin)
+        return PlanView.model_validate(dict(revision=row.revision if row else 0,
+                                           tasks=row.tasks if row else {}, editable=editable))
+
+    def save_plan(self, audit_id: int, owner: int | None, change: PlanUpdate) -> PlanView:
+        with self.uow:
+            self.uow.audits.save_plan(audit_id, owner, change.model_dump(mode="json")["tasks"], change.revision)
+        return PlanView(**change.model_dump(mode="json"), editable=True)
 
     def station_history(self, audit_id: int, owner_id: int, station: str) -> list[dict]:
         return self.uow.audits.station_history(audit_id, owner_id, station)

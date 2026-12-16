@@ -38,7 +38,7 @@ from ..schemas.audit import AuditAccessEventRead, AuditGrantRead, AuditSessionLi
 from ..schemas.group_policy import CustomRuleCreate, PolicySettings
 from ..services.group_policy import policy_scope
 from ..domain.policy_defaults import DEFAULT_RULES
-from ..models.audit import AuditAccessEvent, AuditReadGrant
+from ..models.audit import AuditAccessEvent, AuditReadGrant, PreparationPlan
 
 BATCH_SIZE = 500
 
@@ -62,6 +62,28 @@ class AuditContext:
 class AuditRepository:
     def __init__(self, db: Session):
         self.db = db
+
+    def plan(self, audit_id: int, user_id: int, admin: bool) -> tuple[PreparationPlan | None, bool]:
+        statement = select(AuditSession.created_by, PreparationPlan).outerjoin(
+            PreparationPlan, PreparationPlan.audit_id == AuditSession.id
+        ).where(AuditSession.id == audit_id)
+        if not admin:
+            statement = statement.where(audit_readable_by(user_id))
+        row = self.db.execute(statement).one_or_none()
+        if row is None:
+            raise AuditError("audit_not_found", "Проверка недоступна", 404)
+        return row[1], row[0] == user_id or admin
+
+    def save_plan(self, audit_id: int, owner: int | None, tasks: dict, revision: int) -> None:
+        self.managed(audit_id, owner, lock=True)
+        current = self.db.get(PreparationPlan, audit_id)
+        if (current.revision if current else 0) != revision:
+            raise AuditError("plan_conflict", "План уже изменён. Загрузите последнюю версию.", 409)
+        if current is None:
+            self.db.add(PreparationPlan(audit_id=audit_id, revision=1, tasks=tasks))
+        else:
+            current.tasks = tasks
+            current.revision += 1
 
     def managed(self, audit_id: int, owner_id: int | None, *, lock: bool = False) -> AuditSession:
         statement = select(AuditSession).where(AuditSession.id == audit_id)
