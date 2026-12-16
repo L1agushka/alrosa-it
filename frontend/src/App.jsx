@@ -836,7 +836,7 @@ function Workspace({ token, onLogout }) {
 
                     {page === "waves" && (
                         <section className="wave-cols">
-                            {waves.map(([w, list], i) => (
+                            {waves.filter(([wave, stations]) => wave !== "—" || stations.length > 0).map(([w, list], i) => (
                                 <div className="panel" key={w} style={{ "--i": i }}>
                                     <div className="panel-header">
                                         <div>
