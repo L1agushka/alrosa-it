@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="204" viewBox="0 0 960 204" role="img" aria-labelledby="title">
+  <title id="title">Migration Desk</title>
+  <defs>
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <path d="M26 0H0v26" fill="none" stroke="#9dd9cb" stroke-opacity=".15"/>
+    </pattern>
+    <clipPath id="panel">
+      <rect x="1" y="1" width="958" height="202" rx="18"/>
+    </clipPath>
+  </defs>
+  <rect x="1" y="1" width="958" height="202" rx="18" fill="#172425" stroke="#426360" stroke-width="2"/>
+  <g clip-path="url(#panel)">
+    <path d="M644 0h316v204H576z" fill="#203536"/>
+    <path d="M644 0h316v204H576z" fill="url(#grid)"/>
+    <path d="M644 0 576 204" stroke="#527e76"/>
+    <path d="M655 102h48m74 0h48m0 0v-50h40m-40 50h40m-40 0v50h40" stroke="#6ca49a" stroke-width="2" fill="none"/>
+    <circle cx="655" cy="102" r="5" fill="#96d5c6"/>
+    <circle cx="825" cy="102" r="4" fill="#96d5c6"/>
+    <circle cx="740" cy="102" r="37" fill="#172425" stroke="#679d92"/>
+    <path d="m740 76 25 18-25 35-25-35zm-25 18h50m-36 0 11 35 11-35m-22 0 11-18 11 18" fill="none" stroke="#a9e3d4" stroke-width="2" stroke-linejoin="round"/>
+    <g fill="#172425" stroke="#679d92">
+      <rect x="865" y="41" width="48" height="22" rx="4"/>
+      <rect x="865" y="91" width="48" height="22" rx="4"/>
+      <rect x="865" y="141" width="48" height="22" rx="4"/>
+    </g>
+    <path d="M877 52h24m-24 50h17m-17 50h10" stroke="#a9e3d4" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <text x="46" y="124" fill="#eff8f5" font-family="Segoe UI, system-ui, sans-serif" font-size="70" font-weight="700">Migration Desk</text>
+  <path d="M48 152h60" stroke="#96d5c6" stroke-width="3" stroke-linecap="round"/>
+</svg>

@@ -1,12 +1,28 @@
-# Migration Desk
+<h1 align="center">
+  <img src="docs/images/readme-hero.svg" alt="Migration Desk">
+</h1>
 
-**Оценка готовности рабочих мест к переходу на отечественное ПО.** Загрузите реестр компьютеров и программ, проверьте его по требованиям подразделений и получите очередность перехода с объяснением блокеров.
+<p align="center">
+  <strong>Оценка готовности рабочих мест к переходу на отечественное ПО</strong><br>
+  От реестра компьютеров и программ до плана перехода с объяснением блокеров.
+</p>
 
-Учебный проект команды АВТ-551, НГТУ. Кейс АЛРОСА ИТ.
+<p align="center">
+  <a href="https://github.com/L1agushka/alrosa-it/releases/latest"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/L1agushka/alrosa-it?label=release&amp;color=137b6e&amp;logo=github"></a>
+  <a href="https://github.com/L1agushka/alrosa-it/actions/workflows/ci.yml?query=branch%3Amain"><img alt="Статус CI для main" src="https://github.com/L1agushka/alrosa-it/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="#запуск-локально"><img alt="Запуск через Docker Compose" src="https://img.shields.io/badge/Docker-Compose-276995?logo=docker&amp;logoColor=white"></a>
+</p>
 
-**[Открыть демостенд](https://synonixai.online/)** · **[Презентация и материалы релиза](https://github.com/L1agushka/alrosa-it/releases/tag/v1.0.0)** · [Запустить локально](#запуск-локально)
+<p align="center">
+  <a href="https://synonixai.online/"><strong>Открыть демостенд</strong></a>
+  · <a href="https://github.com/L1agushka/alrosa-it/releases/latest">Презентация и реестр</a>
+  · <a href="#запуск-локально">Запуск локально</a>
+  · <a href="#стек-технологий">Стек технологий</a>
+</p>
 
-![Migration Desk. Вкладка «Волны перехода» с распределением 100 учебных рабочих мест](docs/images/migration-waves.png)
+<p align="center">Учебный проект команды АВТ-551, НГТУ · Кейс АЛРОСА ИТ</p>
+
+![Волны перехода в Migration Desk на примере 100 учебных рабочих мест](docs/images/migration-waves.png)
 
 ## Что посмотреть на демонстрации
 
@@ -31,7 +47,7 @@
 
 ## Запуск локально
 
-Нужны Docker и Compose v2. Для Windows подойдёт Docker Desktop с Linux-контейнерами.
+Нужны Docker и Compose v2. [Учебный CSV на 100 мест](https://github.com/L1agushka/alrosa-it/releases/latest/download/migration-desk-sample.csv) доступен в релизе. Для Windows подойдёт Docker Desktop с Linux-контейнерами.
 
 ~~~bash
 git clone https://github.com/L1agushka/alrosa-it.git
@@ -41,17 +57,34 @@ docker compose up -d --build --wait
 
 Откройте [http://localhost](http://localhost). Для **локального** стенда используйте `admin@alrosa.ru` / `admin123`. Загрузите [пример реестра из шести рабочих мест](scripts/demo_groups.csv). [Swagger](http://localhost/docs) и [проверка готовности](http://localhost/ready) доступны на том же адресе.
 
+## Документация
+
 | Раздел | Документация |
 | --- | --- |
 | Форматы CSV/XLSX и правила ПО | [Шаблоны импорта](docs/FILE_TEMPLATES.md), [политики групп](docs/POLICIES.md) |
 | Гостевой стенд и управление доступом | [Развёртывание](docs/SHOWCASE.md), [безопасность](docs/SECURITY.md) |
 | Эксплуатация и ML | [Операции](docs/OPERATIONS.md), [методика ML](docs/ML.md) |
 
-## Устройство проекта
+## Стек технологий
 
-React и Nginx обслуживают веб-интерфейс. FastAPI валидирует данные, рассчитывает готовность и хранит снимки в PostgreSQL. Alembic применяет миграции при запуске. [GitHub Actions](https://github.com/L1agushka/alrosa-it/actions) запускает серверные тесты, проверяет сборку интерфейса и старт контейнеров.
+[![React](https://img.shields.io/badge/React-24343b?style=flat-square&logo=react&logoColor=61DAFB)](frontend/package.json)
+[![Vite](https://img.shields.io/badge/Vite-24343b?style=flat-square&logo=vite&logoColor=B9A3FF)](frontend/package.json)
+[![Python](https://img.shields.io/badge/Python-24343b?style=flat-square&logo=python&logoColor=8ec8ff)](backend/Dockerfile)
+[![FastAPI](https://img.shields.io/badge/FastAPI-24343b?style=flat-square&logo=fastapi&logoColor=6addc8)](backend/app/main.py)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-24343b?style=flat-square&logo=postgresql&logoColor=9abfff)](docker-compose.yml)
+[![scikit-learn](https://img.shields.io/badge/scikit--learn-24343b?style=flat-square&logo=scikitlearn&logoColor=ffd191)](docs/ML.md)
+[![Nginx](https://img.shields.io/badge/Nginx-24343b?style=flat-square&logo=nginx&logoColor=8ae2ad)](frontend/nginx.conf)
+[![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-24343b?style=flat-square&logo=githubactions&logoColor=99c9ff)](.github/workflows/ci.yml)
 
-Ассистент ищет фрагменты в TXT и Markdown и может использовать внешнюю модель. Режим конфиденциальности отключает обращения к моделям для учётной записи. Для оценки совместимости в реальной организации нужны проверенные данные, тесты на целевых системах и подтверждение рабочих сценариев.
+| Часть системы | За что отвечает |
+| --- | --- |
+| React, Vite и Nginx | Интерфейс реестра, карточек и волн, сборка и раздача веб-приложения |
+| Python и FastAPI | Валидация импорта, правила готовности и API ассистента |
+| PostgreSQL и Alembic | Хранение снимков проверок и применение миграций БД |
+| scikit-learn | Экспериментальная оценка риска миграции |
+| Docker Compose и GitHub Actions | Воспроизводимый запуск, тесты, сборка интерфейса и проверка контейнеров |
+
+Ассистент ищет фрагменты в TXT и Markdown и может использовать внешнюю модель. Режим конфиденциальности отключает обращения к моделям для учётной записи. Для оценки совместимости в реальной организации нужны проверенные данные и тесты рабочих сценариев на целевых системах.
 
 ## Команда
 
