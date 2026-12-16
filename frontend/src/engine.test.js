@@ -1,3 +1,4 @@
+import { checkDocuments } from './assistant/documents.mjs';
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {evaluate, defaultCriteria} from "./engine.js";
@@ -41,3 +42,11 @@ test("hardware criterion at critical weight blocks", () => {
   assert.equal(result.wave,"Волна 3");
 });
 
+test('document picker accepts text, DOCX and PDF but keeps registries separate', () => {
+  const files = ['a.md', 'b.TXT', 'c.PDF', 'd.docx'].map(name => ({name, size:32}));
+  assert.equal(checkDocuments(files, [{id:'old'}]), '');
+  assert.match(checkDocuments(files, [{id:'old'}, {id:'other'}]), /пяти/);
+  assert.match(checkDocuments([{name:'audit.xlsx', size:12}], []), /отдельно/);
+  assert.match(checkDocuments([{name:'scan.pdf', size:901*1024}], []), /900/);
+  assert.match(checkDocuments([files[0], files[0]], []), /именем/);
+});

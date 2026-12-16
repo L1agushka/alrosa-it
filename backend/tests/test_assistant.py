@@ -695,3 +695,57 @@ def test_plan_proposal_receipt_and_old_revision_check(editable):
     latest = client.get(plan + "/conditions").json()["versions"][0]["conditions"]
     assert latest["steps"][0]["owner"] == "Инженер"
     assert latest["peripherals"] == {"status": "verify", "detail": "проверить печать на целевой ОС"}
+
+
+def test_attachment_selection_uses_exact_versions_and_only_this_chat(assistant, monkeypatch):
+    client, chat_id, calls = assistant
+    monkeypatch.setattr(settings, 'assistant_local_model_enabled', False)
+    base = f'/api/v1/assistant/conversations/{chat_id}'
+    versions = [client.post(base + '/materials', files={'file': ('guide.md', 'Печать: ' + value)}).json()
+                for value in ('первая', 'вторая')]
+
+    def ask(ids):
+        return client.post(base + '/turns', json={'request_id': str(uuid4()), 'message': 'Проверка печати',
+                                                  'material_ids': ids})
+
+    result = ask([versions[0]['id']]).json()
+    assert [item['excerpt'] for item in result['material_sources']] == ['Печать: первая']
+    broad = client.post(base + '/turns', json={'request_id': str(uuid4()), 'message': 'Сравни документы',
+                                                'material_ids': [item['id'] for item in versions]}).json()
+    assert {item['excerpt'] for item in broad['material_sources']} == {'Печать: первая', 'Печать: вторая'}
+    assert ask([versions[0]['id'], str(uuid4())]).status_code == 422
+    assert ask([versions[0]['id']] * 2).status_code == 422
+    assert ask([str(uuid4()) for _ in range(6)]).status_code == 422
+    assert not calls
+
+
+def test_attachment_pdf_docx_extraction(assistant):
+    from io import BytesIO
+    from zipfile import ZipFile
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    client, chat_id, _ = assistant
+    base = f'/api/v1/assistant/conversations/{chat_id}'
+    doc = BytesIO()
+    with ZipFile(doc, 'w') as archive:
+        archive.writestr('word/document.xml',
+                         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         '<w:p><w:r><w:t>Настройка печати</w:t></w:r></w:p></w:document>')
+    pdf = BytesIO()
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=400, height=300)
+    page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'): DictionaryObject({
+        NameObject('/F1'): DictionaryObject({NameObject('/Type'): NameObject('/Font'),
+                                            NameObject('/Subtype'): NameObject('/Type1'),
+                                            NameObject('/BaseFont'): NameObject('/Helvetica')})})})
+    stream = DecodedStreamObject()
+    stream.set_data(b'BT /F1 12 Tf 10 100 Td (Printing guide) Tj ET')
+    page[NameObject('/Contents')] = stream
+    writer.write(pdf)
+    for name, blob, phrase in [('guide.docx', doc, 'Настройка печати'), ('guide.pdf', pdf, 'Printing guide')]:
+        uploaded = client.post(base + '/materials', files={'file': (name, blob.getvalue())})
+        assert uploaded.status_code == 201, uploaded.text
+        assert client.post(base + '/materials', files={'file': (name, b'broken')}).status_code == 422
+        result = send(client, chat_id, 'По материалам: ' + phrase).json()
+        assert result['material_sources'][0]['excerpt'] == phrase

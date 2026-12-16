@@ -38,6 +38,8 @@ def test_showcase_guests_can_revise_only_their_own_seeded_audits(monkeypatch):
         assert chat.status_code == 201, chat.text
         chat_path = f"{prefix}/{chat.json()['id']}"
         assert guest_b.get(f"{chat_path}/materials").status_code == 404
+        initial = guest_a.get("/api/v1/assistant/materials").json()
+        assert initial and initial == guest_a.get(f"{chat_path}/materials").json()
 
         def ask(message):
             response = guest_a.post(f"{chat_path}/turns", json={"request_id": str(uuid4()), "message": message})

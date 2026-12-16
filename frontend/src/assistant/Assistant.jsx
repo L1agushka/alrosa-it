@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { apiFetch } from '../api';
 import Icon from '../Icon';
 import InventoryPanel from './InventoryPanel';
 import ChangeProposal from './ChangeProposal';
 import ConditionsPanel from './ConditionsPanel';
 import TurnSources from './TurnSources';
+import { AttachmentDialog, AttachmentTray } from './ChatAttachments';
+import { checkDocuments } from './documents.mjs';
 import MaterialsPanel from './MaterialsPanel';
 // Reused from Sinoniks workspace/file-drop.mjs (b879241).
 import { registerFileDrop } from './file-drop.mjs';
@@ -80,7 +82,8 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const [planView, setPlanView] = useState('steps');
   const [transferTurn, setTransferTurn] = useState(null);
   const [materialsOpen, setMaterialsOpen] = useState(false);
-  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [documents, setDocuments] = useState([]);
+  const [progress, setProgress] = useState('');
   const [materialsRevision, setMaterialsRevision] = useState(0);
   const [dragging, setDragging] = useState(false);
   const abort = useRef(null);
@@ -121,6 +124,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
     try {
       const data = await request(`/conversations/${id}`);
       if (activeRef.current !== id) return;
+      if (id !== active) setDocuments([]);
       setActive(id); setTurns(data.turns); setAnimatedAnswer(null);
       void loadRegister(id).catch(failure => setError(failure.message));
       setChats(old => old.map(chat => chat.id === id ? data.conversation : chat));
@@ -173,14 +177,26 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
     setSideView('inventory');
     await connectAudit(auditId);
   };
+  function stageFiles(files) {
+    const issue = checkDocuments(files, documents);
+    setError(issue);
+    if (issue) return;
+    setDocuments(old => [...old, ...files.map(file => ({name:file.name, file}))]);
+    returnToComposer();
+  }
+
+  const allowDrop = useEffectEvent(() => !busy && !loading && !uploading && !attaching && !materialsOpen);
+  const dropFiles = useEffectEvent(files => {
+    if (files.length === 1 && /\.(csv|xlsx)$/i.test(files[0].name)) {
+      if (!canEdit) { setError('Нет прав на загрузку реестра.'); return; }
+      void handleUpload(files[0]);
+    } else stageFiles(files);
+  });
   useEffect(() => registerFileDrop(workspace.current, {
     onActive: setDragging,
-    isAvailable: () => canEdit && !busy && !uploading && !attaching,
-    onFiles: files => {
-      if (files.length !== 1) { setError('Перетащите один реестр CSV или XLSX.'); return; }
-      void handleUpload(files[0]);
-    },
-  }), [canEdit, busy, uploading, attaching, active, onUpload]);
+    isAvailable: () => allowDrop(),
+    onFiles: files => dropFiles(files),
+  }), []);
   const applied = async id => { await onAuditChanged(id); await open(active); setSideView('inventory'); };
 
   useEffect(() => {
@@ -203,10 +219,10 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
     if (busy || attaching) return;
     activeRef.current = null; setActive(null); setTurns([]); setError('');
     setRevision(''); setInlineRevision(undefined); setMaterialsOpen(false); setSideView('inventory'); setResultsOpen(false); setAnimatedAnswer(null); sessionStorage.removeItem(storageKey);
-    setDraftAuditId(null); setAuditToAttach(''); composer.current?.focus();
+    setDocuments([]); setDraftAuditId(null); setAuditToAttach(''); composer.current?.focus();
   };
 
-  const send = async (text, cloudTask = null, departmentMove = null, clarification = null) => {
+  const send = async (text, cloudTask = null, departmentMove = null, clarification = null, attachments = []) => {
     if (!text.trim() || busy || uploading || attaching || loading || !status?.configured || (showcase && !active && !newChatAudit)) return;
     setBusy(true); setError(''); if (!cloudTask) setDraft('');
     const controller = new AbortController(); abort.current = controller;
@@ -218,12 +234,26 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
         setActive(chatId); setChats(old => [chat, ...old]); sessionStorage.setItem(storageKey, chatId);
         try {await loadRegister(chatId);} catch(failure) {setError(failure.message);}
       }
+      const materialIds = new Set();
+      for (const [i, entry] of attachments.entries()) {
+        if (entry.id) { materialIds.add(entry.id); continue; }
+        setProgress(`Загрузка ${i+1} из ${attachments.length} · ${entry.name}`);
+        const body = new FormData();
+        body.set('file', entry.file);
+        const row = await request(`/conversations/${chatId}/materials`, {method:'POST', body, signal:controller.signal});
+        materialIds.add(row.id);
+        setDocuments(old => old.some(f => f.id === row.id) ? old.filter(f => f !== entry) : old.map(f => f === entry ? row : f));
+        setMaterialsRevision(n => n+1);
+      }
+      setProgress('');
       const requestId = randomId();
       const pending = { id: requestId, request_id: requestId, prompt: text, status: 'pending' };
       setTurns(old => [...old, pending]);
       const registryModel = useRegistryModel && !cloudTask && !departmentMove;
-      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, message: text, cloud_task: cloudTask, department_move: departmentMove, clarification, registry_model: registryModel }), signal: controller.signal });
+      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, material_ids: materialIds.size ? [...materialIds] : undefined, message: text, cloud_task: cloudTask, department_move: departmentMove, clarification, registry_model: registryModel }), signal: controller.signal });
       if (activeRef.current !== chatId) return;
+      if (attachments.length && result.status !== 'failed') setDocuments([]);
+      if (attachments.length && result.status === 'failed') setDraft(text);
       if (result.response?.message) setAnimatedAnswer(result.id);
       setTurns(old => old.map(turn => turn.id === requestId ? result : turn));
       if (result.status === 'failed') setError('Модель не смогла завершить ответ. Сообщение сохранено; можно повторить запрос.');
@@ -235,7 +265,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       if (chatId) {
         try { const data = await request(`/conversations/${chatId}`); if (activeRef.current === chatId) setTurns(data.turns); } catch { /* Keep locally visible input. */ }
       }
-    } finally { setBusy(false); abort.current = null; }
+    } finally { setProgress(''); setBusy(false); abort.current = null; }
   };
 
   const download = async (turn = selectedRevision, workstation) => {
@@ -257,32 +287,6 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
     });
   }
 
-  async function toggleChatMaterials() {
-    if (active) {
-      setMaterialsOpen(value => !value);
-      return;
-    }
-    if (loading || attaching || busy || (showcase && !newChatAudit)) return;
-    setAttaching(true);
-    setError('');
-    try {
-      const chat = await request('/conversations', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({title:'Работа с материалами', audit_session_id:newChatAudit}),
-      });
-      activeRef.current = chat.id;
-      setActive(chat.id);
-      setChats(old => [chat, ...old]);
-      sessionStorage.setItem(storageKey, chat.id);
-      setMaterialsOpen(true);
-      await loadRegister(chat.id);
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      setAttaching(false);
-    }
-  }
-
   function searchMaterials(query) {
     setMaterialsOpen(false);
     returnToComposer();
@@ -290,7 +294,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   }
 
   return <div ref={workspace} className={`assistant-workspace${showResults ? ' results-open' : ''}`}>
-    {dragging && <div className="register-drop-hint" role="status">{canEdit && !busy && !uploading ? 'Отпустите один реестр CSV или XLSX' : 'Загрузка сейчас недоступна'}</div>}
+    {dragging && <div className="register-drop-hint" role="status">{!busy && !uploading && !attaching && !loading ? 'Отпустите документы или один реестр CSV/XLSX' : 'Загрузка сейчас недоступна'}</div>}
     <div className="dialogue-column">
       <div className="dialogue-toolbar">
         <label className="sr-only" htmlFor="conversation">Сохранённый диалог</label>
@@ -355,7 +359,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
             {turn.condition_suggestions && turn.base_audit_id===attachedAudit && <button className="ghost-btn" type="button" onClick={()=>{setTransferTurn(turn);setSideView('plan');setPlanView('steps');toggleResults(true);}}>Перенести уточнения в план</button>}
             <TurnSources chatId={active} turn={turn}/>
           </article>}
-          {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt)} disabled={busy}>Повторить запрос</button></div>}
+          {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt, null, null, null, draft === turn.prompt ? documents : [])} disabled={busy}>Повторить запрос</button></div>}
         </div>)}
         {(busy || turns.some(turn => turn.status === 'pending')) && <p className="answer-progress" role="status"><span className="answer-dots" aria-hidden="true"><i/><i/><i/></span>Готовим ответ…</p>}
         <div ref={bottom}/>
@@ -370,13 +374,12 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
           {status.registry_model_available ? 'Чтобы задать вопрос модели, разрешите анализ реестра в настройках.' : 'Сейчас доступны поиск по материалам и команды для правок реестра.'}
         </p>}
         {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
-        <button type="button" className="mobile-composer-tools text-button" aria-expanded={mobileToolsOpen} aria-controls="assistant-composer-tools"
-          onClick={() => setMobileToolsOpen(value => !value)}><Icon name="file"/>Реестр и материалы <span>{attachedAudit ? `№${attachedAudit}` : ''}</span></button>
-        <div id="assistant-composer-tools" className={mobileToolsOpen ? 'composer-tools is-open' : 'composer-tools'}>
-        <div className="audit-attachment"><Icon name="file"/><span>{attachedAudit ? `Подключён аудит №${attachedAudit}` : 'Реестр не подключён'}</span>
+        {materialsOpen && <AttachmentDialog chatId={active} files={documents} onSelect={setDocuments}
+          onFiles={stageFiles} onClose={() => setMaterialsOpen(false)} audit={attachedAudit}>
+          <div className="audit-attachment">
           {auditSessions.length>0&&<details className="audit-picker">
             <summary>{attachedAudit?'Сменить проверку':'Выбрать проверку'}</summary>
-            <form onSubmit={event=>{event.preventDefault();const picker=event.currentTarget.closest('details');if(!auditToAttach||busy||uploading||attaching)return;picker.open=false;void connectAudit(Number(auditToAttach));}}>
+            <form onSubmit={event=>{event.preventDefault();const picker=event.currentTarget.closest('details');if(!auditToAttach||busy||uploading||attaching)return;picker.open=false;setMaterialsOpen(false);void connectAudit(Number(auditToAttach));}}>
               <label>Сохранённая проверка <select aria-label="Сохранённая проверка" value={auditToAttach} onChange={event=>setAuditToAttach(event.target.value)}>
                 <option value="">Выберите реестр</option>{auditSessions.map(audit=><option key={audit.id} value={audit.id} disabled={audit.id===attachedAudit}>№{audit.id} · {audit.filename}{audit.id===currentSessionId?' · выбран в обзоре':''}</option>)}
               </select></label>
@@ -384,20 +387,18 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
               {active&&attachedAudit&&<small>Новые ответы будут использовать выбранный реестр.</small>}
             </form>
           </details>}
-          {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; void handleUpload(file);}} disabled={busy || uploading || attaching}/></label>}
+          {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; setMaterialsOpen(false); void handleUpload(file);}} disabled={busy || uploading || attaching}/></label>}
           {canEdit && <a href="/templates/workstations.csv" download>Шаблон реестра CSV</a>}
-          <button type="button" className="text-button" aria-expanded={materialsOpen} aria-controls="chat-materials"
-            disabled={loading || attaching || busy || (showcase && !active && !newChatAudit)}
-            onClick={() => void toggleChatMaterials()}>Материалы чата</button>
-        </div>
-        <div id="chat-materials" className="chat-materials" hidden={!materialsOpen}>
-          {materialsOpen && active && <MaterialsPanel key={active} compact chatId={active} busy={busy}
-            onSearch={searchMaterials} onUploaded={() => setMaterialsRevision(value => value + 1)}/>}
-        </div>
-        </div>
-        <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft); }}>
+          </div>
+        </AttachmentDialog>}
+        <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft, null, null, null, documents); }}>
+          <AttachmentTray files={documents} busy={busy} progress={progress} remove={entry => setDocuments(old => old.filter(row => row !== entry))}/>
+          <button type="button" className="attach-trigger" aria-label="Прикрепить файл или выбрать реестр" title="Файлы чата и реестр"
+            aria-haspopup="dialog" disabled={busy || loading || attaching || uploading} onClick={() => setMaterialsOpen(true)}>
+            <Icon name="paperclip"/>
+          </button>
           <label className="sr-only" htmlFor="migration-message">Сообщение ассистенту</label>
-          <textarea ref={composer} id="migration-message" rows={1} placeholder="Напишите сообщение…" value={draft} onChange={e => setDraft(e.target.value)} maxLength={6000} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); } }}/>
+          <textarea ref={composer} id="migration-message" rows={1} placeholder="Напишите сообщение…" value={draft} onChange={e => setDraft(e.target.value)} maxLength={6000} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft, null, null, null, documents); } }}/>
           <button className={busy ? 'send-button is-stop' : 'send-button'} type={busy ? 'button' : 'submit'}
             aria-label={busy ? 'Остановить ожидание' : 'Отправить сообщение'} title={busy ? 'Остановить ожидание' : 'Отправить сообщение'}
             disabled={!busy && (!draft.trim() || !status?.configured || uploading || attaching || loading || (showcase && !active && !newChatAudit))}

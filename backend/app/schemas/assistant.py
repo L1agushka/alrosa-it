@@ -182,6 +182,7 @@ class ClarificationSubmission(StrictModel):
 
 
 class TurnCreate(StrictModel):
+    material_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=5)
     request_id: UUID
     message: str = Field(min_length=1, max_length=6000)
     cloud_task: Literal["plan", "compatibility", "risks"] | None = None
@@ -191,6 +192,9 @@ class TurnCreate(StrictModel):
 
     @model_validator(mode="after")
     def clarification_is_private(self):
+        if self.material_ids and (self.cloud_task or self.department_move or self.clarification
+                                  or len(set(self.material_ids)) != len(self.material_ids)):
+            raise ValueError("Выберите разные документы для обычного сообщения")
         if self.registry_model and (self.cloud_task or self.department_move):
             raise ValueError("Подключение модели к реестру используется только в диалоге")
         if self.clarification and (self.cloud_task or self.department_move):

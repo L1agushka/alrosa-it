@@ -81,6 +81,11 @@ def conditions(id_: UUID, app: Service, current: Viewer):
     return app.conditions(str(id_), current.id)
 
 
+@router.get("/materials", response_model=list[MaterialRead])
+def initial_materials(app: Service, current: Viewer):
+    return app.initial_materials()
+
+
 @router.get("/conversations/{id_}/materials", response_model=list[MaterialRead])
 def materials(id_: UUID, app: Service, current: Viewer):
     return app.materials(str(id_), current.id)

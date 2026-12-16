@@ -76,7 +76,7 @@ class RegistryPage(StrictModel):
 
 class RegistryReply(StrictModel):
     answer: MigrationAnswer
-    citations: list[str] = Field(default_factory=list, max_length=3)
+    citations: list[str] = Field(default_factory=list, max_length=5)
 
 
 def json_data(value: object) -> str:

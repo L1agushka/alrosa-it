@@ -1,31 +1,46 @@
 """Bounded text extraction and local retrieval for attached project material."""
+import subprocess
+import sys
 from hashlib import sha256
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from ..domain.errors import AuditError
 from ..models.assistant import AssistantMaterial
 from ..schemas.assistant import MaterialSource
 from .material_ranking import rank_scores
 
-MAX_MATERIAL_BYTES = 128 * 1024
+MAX_MATERIAL_BYTES = 900 * 1024
+MAX_TEXT_BYTES = 128 * 1024
 
 
 def read_material(filename: str, data: bytes) -> tuple[str, str, str]:
     name = PurePosixPath(filename.replace("\\", "/")).name.strip()
-    if len(name) > 160 or any(ord(char) < 32 for char in name) or not name.casefold().endswith((".txt", ".md")):
-        raise AuditError("invalid_material_type", "Выберите документ TXT или Markdown", 422)
+    if len(name) > 160 or any(ord(char) < 32 for char in name) or not name.casefold().endswith((".txt", ".md", ".pdf", ".docx")):
+        raise AuditError("invalid_material_type", "Выберите документ PDF, DOCX, TXT или Markdown", 422)
+    digest = sha256(data).hexdigest()
     if len(data) > MAX_MATERIAL_BYTES:
-        raise AuditError("material_too_large", "Размер документа больше 128 КБ", 413)
+        raise AuditError("material_too_large", "Размер файла больше 900 КБ", 413)
+    if name.casefold().endswith((".pdf", ".docx")):
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", str(Path(__file__).with_name("document_text.py")), Path(name).suffix.lower()],
+                input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8, check=True, env={},
+            )
+            data = result.stdout
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise AuditError("invalid_document", "Не удалось прочитать документ. Проверьте формат и защиту паролем", 422) from exc
+    if len(data) > MAX_TEXT_BYTES:
+        raise AuditError("material_too_large", "Объём текста больше 128 КБ", 413)
     try:
         value = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise AuditError("invalid_material_encoding", "Сохраните документ в кодировке UTF-8", 422) from exc
     if not value.strip() or "\0" in value:
         raise AuditError("invalid_material_text", "В документе нет читаемого текста", 422)
-    return name, sha256(data).hexdigest(), value
+    return name, digest, value
 
 
-def find_sources(query: str, materials: list[AssistantMaterial]) -> list[MaterialSource]:
+def find_sources(query: str, materials: list[AssistantMaterial], *, selected: bool = False) -> list[MaterialSource]:
     # The Sinoniks approach ranks authorized fragments and keeps provenance on each hit.
     units = []
     for material in materials:
@@ -47,5 +62,13 @@ def find_sources(query: str, materials: list[AssistantMaterial]) -> list[Materia
         if current:
             units.append((material, start, "\n".join(current)))
     ranked = sorted(zip(rank_scores(query, [text for _, _, text in units]), units), key=lambda row: -row[0])
+    hits = [unit for score, unit in ranked if score > 0]
+    if selected:
+        # A broad request like "summarize this" may share no words with the file.
+        # Include at least the best passage (or the opening) from each chosen version.
+        first = {}
+        for _, unit in ranked:
+            first.setdefault(unit[0].id, unit)
+        hits = [*first.values(), *(unit for unit in hits if unit not in first.values())]
     return [MaterialSource(id=material.id, name=material.name, digest=material.digest, line=line, excerpt=text)
-            for score, (material, line, text) in ranked[:3] if score > 0]
+            for material, line, text in hits[:5 if selected else 3]]

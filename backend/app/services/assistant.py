@@ -149,6 +149,11 @@ class AssistantService:
         chat = self.repository.owned(id_, owner_id)
         return ConditionsHistory(audit_id=chat.audit_session_id, versions=self.repository.condition_versions(id_))
 
+    def initial_materials(self) -> list[MaterialRead]:
+        if settings.deployment_mode != "showcase":
+            return []
+        return [MaterialRead.model_validate(row) for row in demo_materials()]
+
     def materials(self, id_: str, owner_id: int) -> list[MaterialRead]:
         self.repository.owned(id_, owner_id)
         return [MaterialRead.model_validate(row) for row in self._visible_materials(id_)]
@@ -434,11 +439,19 @@ class AssistantService:
             if saved and saved.audit_id == chat.audit_session_id:
                 context["confirmed_conditions"] = saved.conditions.model_dump(mode="json")
             if not command.clarification or command.registry_model:
-                latest_materials = {}
-                for row in self._visible_materials(id_):
-                    latest_materials.setdefault(row.name, row)
+                visible = self._visible_materials(id_)
+                if command.material_ids:
+                    by_id = {row.id: row for row in visible}
+                    if any(str(key) not in by_id for key in command.material_ids):
+                        raise AuditError("material_unavailable", "Выберите документы из этого диалога", 422)
+                    documents = [by_id[str(key)] for key in command.material_ids]
+                else:
+                    latest = {}
+                    for row in visible:
+                        latest.setdefault(row.name, row)
+                    documents = list(latest.values())
                 query = command.message.split(":", 1)[1] if command.message.casefold().startswith("по материалам:") else command.message
-                citations = [item.model_dump() for item in find_sources(query, list(latest_materials.values()))]
+                citations = [item.model_dump() for item in find_sources(query, documents, selected=bool(command.material_ids))]
         if command.registry_model:
             return self.send_registry_turn(id_, owner_id, admin, chat.audit_session_id, command,
                                            context, history, citations, suggestions)
@@ -454,8 +467,10 @@ class AssistantService:
                 message = answer_for_place(question, name, audit.id, Place.from_row(rows[0]) if rows else None,
                                            Place.from_row(earlier[name]) if name in earlier else None)
                 answer = answer.model_copy(update={"message": message, "questions": []})
-            if command.message.casefold().startswith("по материалам:"):
+            if command.material_ids or command.message.casefold().startswith("по материалам:"):
                 message = "Нашёл подходящие фрагменты в материалах проекта. Откройте источники под ответом." if citations else "В материалах проекта ничего подходящего не нашлось. Уточните название программы или условия."
+                if command.material_ids:
+                    message = "Откройте фрагменты под ответом. Для файлов без совпадений показано начало документа."
                 answer = answer.model_copy(update={"message": message, "questions": []})
             with self.work:
                 turn, created = self.repository.reserve(id_, owner_id, str(command.request_id), command.message,
