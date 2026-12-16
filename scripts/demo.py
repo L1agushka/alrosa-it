@@ -9,15 +9,17 @@ import httpx
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://localhost")
+    parser.add_argument("--origin", help="Browser origin allowed by the API (defaults to the base URL)")
     parser.add_argument("--large", action="store_true", help="120 synthetic workstations for presentation screenshots")
     args = parser.parse_args()
-    with httpx.Client(base_url=args.base_url, timeout=60) as client:
+    origin = (args.origin or args.base_url).rstrip("/")
+    with httpx.Client(base_url=args.base_url, timeout=60, headers={"Origin": origin}) as client:
         login = client.post("/api/v1/auth/token", data={
             "username": os.getenv("DEMO_EMAIL", "admin@alrosa.ru"),
             "password": os.getenv("DEMO_PASSWORD", "admin123"),
         })
         login.raise_for_status()
-        client.headers["Authorization"] = "Bearer " + login.json()["access_token"]
+        client.headers["X-CSRF-Token"] = client.cookies["csrf_token"]
         weights = {"ram":30, "cpu":25, "disk":20, "blocker_software":100, "unknown_software":5}
         for name, ram in [("Демо: офис",4), ("Демо: инженеры",16), ("Демо: бухгалтерия",4)]:
             res = client.put("/api/v1/criteria/groups/" + name, json={

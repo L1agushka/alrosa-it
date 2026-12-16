@@ -112,7 +112,7 @@ jobs:
           docker compose up -d --wait --wait-timeout 120
           curl --fail --retry 10 --retry-delay 2 --retry-connrefused http://localhost/ready
           docker compose cp scripts backend:/app/scripts
-          docker compose exec -T backend python scripts/demo.py --base-url http://localhost:8000
+          docker compose exec -T backend python scripts/demo.py --base-url http://localhost:8000 --origin http://localhost
 
       - name: Show container logs on failure
         if: failure()
