@@ -774,7 +774,7 @@ function Workspace({ token, onLogout }) {
                     </div>}
                     {error && <div className="error" role="alert">{error}</div>}
                     {page === "assistant" && me && assistantView}
-                    {page === "dashboard" && <Overview showcase={me.showcase} onPlan={()=>setPage('preparation')} onUpgrade={()=>modernize({scope:'budget'})}
+                    {page === "dashboard" && <Overview showcase={me?.showcase} onPlan={()=>setPage('preparation')} onUpgrade={()=>modernize({scope:'budget'})}
                       onAsk={prompt=>setHandoff({prompt,id:activeAudit.id})} rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={(department,status) => { setStationFilter({department,status}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (
