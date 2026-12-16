@@ -3,7 +3,7 @@ import { recommendedAction } from "./DepartmentReport";
 import {apiFetch} from "./api";
 import { StatusBadge } from "./ui";
 
-export default function WorkstationModal({ selected, onClose, onSave, onAsk, audit }) {
+export default function WorkstationModal({ selected, onClose, onSave, onAsk, onUpgrade, audit }) {
   const dialog = useRef(null);
   const [history,setHistory]=useState(null);
   async function loadHistory(){
@@ -69,6 +69,7 @@ export default function WorkstationModal({ selected, onClose, onSave, onAsk, aud
         <div><span>Текущая ОС</span><strong>{selected.os || "Не указана"}</strong></div>
       </div>
       <p>Проверка №{audit?.id}{audit?.source ? ' · предыдущая №'+audit.source : ''} · {selected.targetOs || audit?.target}</p>
+      {onUpgrade && <button className="ghost-btn" disabled={saving} onClick={onUpgrade}>Рассчитать модернизацию</button>}
       {onAsk && <button className="ghost-btn" disabled={saving} onClick={()=>onAsk(selected)}>Обсудить с ассистентом</button>}
       {audit?.source&&!audit.shared&&<details className="station-history" onToggle={e=>{if(e.currentTarget.open&&!history)void loadHistory();}}>
         <summary>История рабочего места</summary>

@@ -228,7 +228,8 @@ class AuditService:
                 option = ScenarioEntry.model_validate(record)
                 result, _ = simulate(items, context, option.options)
                 summaries.append(ScenarioSummary(**record, before=result.before, after=result.after,
-                                                 count=len(result.changes)))
+                                                 count=len(result.changes),
+                                                 upgrade_cost=result.upgrade.cost if result.upgrade else None))
             return summaries
 
     def scenario(self, audit_id: int, user_id: int, command: Scenario) -> ScenarioResult:

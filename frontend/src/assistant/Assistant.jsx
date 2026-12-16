@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { budgetHint } from '../scenarioOptions.mjs';
 import { apiFetch } from '../api';
 import {AnswerText, CopyAnswer, Chats} from './ChatExtras';
 import Icon from '../Icon';
@@ -60,7 +61,7 @@ function Questions({ questions, owner, chat, revision, onSend, busy }) {
   </form>;
 }
 
-export default function Assistant({ handoff, owner, onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading, showcase, onPrivacySettings }) {
+export default function Assistant({ onBudget, handoff, owner, onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading, showcase, onPrivacySettings }) {
   const [status, setStatus] = useState(null);
   const [chats, setChats] = useState([]);
   const [active, setActive] = useState(null);
@@ -108,6 +109,7 @@ export default function Assistant({ handoff, owner, onAuditChanged, currentSessi
   const mapWorkstation = mapSelection?.turnId === selectedRevision?.id ? mapSelection?.workstation : undefined;
   const latestAnswer = turns.findLast(turn => turn.response);
   const newChatAudit = draftAuditId ?? (showcase || handoff ? currentSessionId : null);
+  const amount = budgetHint(draft);
   const attachedAudit = active ? selectedChat?.audit_session_id ?? null : newChatAudit;
   const limitedDocs = options.documents===false;
   const mismatch = allowOld!==currentSessionId && !!currentSessionId && !!active && currentSessionId !== attachedAudit;
@@ -446,6 +448,10 @@ export default function Assistant({ handoff, owner, onAuditChanged, currentSessi
             <p>Выбор действует в этой вкладке. Полностью отключить модели можно в настройках конфиденциальности.</p>
           </details>
         </AttachmentDialog>}
+        {onBudget && amount!==null && attachedAudit===currentSessionId && !handoff && !documents.length &&
+          <button type="button" disabled={busy||loading} className="text-button" onClick={()=>onBudget(amount)}>
+            Рассчитать модернизацию на {amount.toLocaleString('ru-RU')} ₽
+          </button>}
         <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft, null, null, null, documents); }}>
           <AttachmentTray files={documents} busy={busy} progress={progress} remove={entry => setDocuments(old => old.filter(row => row !== entry))}/>
           <button type="button" className="attach-trigger" aria-label="Прикрепить файл или выбрать реестр" title="Файлы чата и реестр"

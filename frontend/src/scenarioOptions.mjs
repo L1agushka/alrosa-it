@@ -12,7 +12,15 @@ export function readinessDelta(changes) {
   };
 }
 
-export function variantView({options, price_kopecks, before, after, count}) {
+export function variantView({options, price_kopecks, before, after, count, upgrade_cost}) {
+  const upgrade=options.upgrade;
+  if(upgrade){
+    const {station,scope,budget,targets}=upgrade;
+    const label=scope==='budget'?'Подбор до '+budget.toLocaleString('ru-RU')+' ₽':
+      (scope==='similar'?'Как '+station:station)+' · '+(targets?
+        targets.ram+' ГБ ОЗУ, '+targets.cores+' ядер, диск '+targets.disk+' ГБ':'По требованиям отдела');
+    return {upgrade,label,before,after,count,total:upgrade_cost==null?null:upgrade_cost*100,gain:after[0]-before[0]};
+  }
   const form = Object.fromEntries(['department','software','replacement','ram','minimum_ram']
     .map(key => [key,String(options[key]??'')]));
   const label=[form.department||'Все отделы',form.ram&&'ОЗУ до '+form.ram+' ГБ',
@@ -36,4 +44,13 @@ export function taskProgress(tasks, plan, today) {
     return entry?.date && entry.date<today && entry.status!=='Проверено';
   });
   return {done,late};
+}
+
+export function budgetHint(question) {
+  if(!/бюджет|модернизац|обновить ПК|первую волну/iu.test(question))return null;
+  const sums=[...question.matchAll(/(?<![\d.,])(\d+(?:[ \u00a0\u202f]\d{3})*)\s*(тыс(?:яч[аиу]?)?\.?|млн)?\s*(?:руб|₽)/giu)];
+  if(sums.length!==1)return null;
+  const [,n,unit]=sums[0];
+  const amount=Number(n.replace(/\s/g,''))*(unit?unit.toLowerCase()==='млн'?1e6:1000:1);
+  return amount<=1e12?amount:null;
 }

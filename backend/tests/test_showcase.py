@@ -112,6 +112,22 @@ def test_showcase_scenario(monkeypatch):
         shelf = url + "s"
         assert client.get(shelf).json() == []
         assert client.post(url[:-8]+"restore").status_code == 409
+        options = {"station":"DEMO-002", "prices":{"ram":3000, "cores":8000, "disk":4000}}
+        def project(**kwargs):
+            return client.post(url, json={"upgrade":{**options, **kwargs}}).json()
+        single = project()
+        assert single["after"] == [17,23,8]
+        assert single["upgrade"]["cost"] == 3000 and single["upgrade"]["similar"] == 8
+        assert project(scope="similar")["after"] == [24,16,8]
+        limited = project(scope="budget",budget=8999)
+        assert limited["after"] == [18,22,8] and limited["upgrade"]["cost"] == 6000
+        assert sum(change["cost"] for change in limited["changes"]) == 6000
+        assert limited["changes"][0]["hardware"]["ram"] == 4
+        assert client.post(url, json={"upgrade":{**options,"targets":{"ram":1,"cores":4,"disk":120}}}).status_code == 422
+        assert project(scope="budget",budget=0)["changes"] == []
+        assert project(station="DEMO-005")["upgrade"]["after"] == 3
+        assert client.post(url,json={"upgrade":{**options,"station":"INVALID"}}).status_code == 422
+        assert client.post(shelf,json={"options":{"upgrade":options}}).json()[0]["upgrade_cost"] == 3000
         for size in range(10, 16):
             entry = {"options":{"ram":size},"price_kopecks":300000}
             assert client.post(shelf, json=entry).status_code == 200

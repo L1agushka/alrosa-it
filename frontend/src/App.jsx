@@ -36,7 +36,7 @@ const navigation = [
  { id: "report", icon: "report", title: "Отчёт" },
  { id: "criteria", icon: "criteria", title: "Критерии групп" },
  { id: "nlp-rules", icon: "rules", title: "Правила ПО" },
- { id: "builder", icon: "builder", title: "Конфигуратор ПК" },
+ { id: "builder", icon: "builder", title: "Модернизация ПК" },
  { id: "ml", icon: "ml", title: "Прогноз рисков" },
  { id: "settings", icon: "criteria", title: "Настройки" },
  { id: "admin", icon: "admin", title: "Управление" },
@@ -247,6 +247,13 @@ function Workspace({ token, onLogout }) {
     const [rawCompat, setRawCompat] = useState([]);
 
     const [scanKey, setScanKey] = useState(0);
+    const [upgrade,setUpgrade]=useState(null);
+    function modernize(options){
+        setUpgrade(options);
+        setSelected(null);
+        setToolsOpen(true);
+        setPage("builder");
+    }
     const [selected, setSelected] = useState(null);
     const [error, setError] = useState("");
     const [startupError, setStartupError] = useState("");
@@ -286,6 +293,7 @@ function Workspace({ token, onLogout }) {
     useEffect(() => () => selectingAudit.current?.abort(), []);
 
     const applyAudit = useCallback(audit => {
+        setUpgrade(null);
         setFleet(mapServerWorkstations(audit?.workstations));
         setCurrentSessionId(audit?.id ?? null);
         setActiveAudit(audit ? {id: audit.id, shared: audit.is_shared, target: audit.target_os_name, version: audit.rules_version,
@@ -647,7 +655,7 @@ function Workspace({ token, onLogout }) {
         );
 
 
-    const assistantView = me && <Assistant handoff={handoff} owner={me.id} showcase={me.showcase} onPrivacySettings={()=>{setHandoff(null);setPage("settings");}} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); await loadPolicies(); }} currentSessionId={activeAudit?.shared ? null : currentSessionId} auditSessions={auditSessions.filter(item => !item.is_shared)} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>;
+    const assistantView = me && <Assistant onBudget={canEdit&&rows.length&&!activeAudit?.shared ? budget=>modernize({scope:"budget",budget}):null} handoff={handoff} owner={me.id} showcase={me.showcase} onPrivacySettings={()=>{setHandoff(null);setPage("settings");}} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); await loadPolicies(); }} currentSessionId={activeAudit?.shared ? null : currentSessionId} auditSessions={auditSessions.filter(item => !item.is_shared)} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>;
     const isAdmin = me?.role === "admin"; // 🆕 Отдельный флаг для админа
 
     return (
@@ -823,7 +831,7 @@ function Workspace({ token, onLogout }) {
                       <p>Выберите проверку в обзоре или загрузите реестр в рабочих местах.</p> :
                       page==="preparation" ? <Preparation onRecheck={canEdit&&!activeAudit.shared?recheckAudit:null} rechecking={rechecking} key={activeAudit.id} owner={me.id} audit={activeAudit} rows={rows}/> :
                       activeAudit.shared || !canEdit ? <p>Сценарии доступны для собственного реестра с правом изменения.</p> :
-                      <Scenarios key={activeAudit.id} audit={activeAudit} rows={rows} onPick={setSelected} onSaved={async id=>{
+                      <Scenarios onUpgrade={modernize} key={activeAudit.id} audit={activeAudit} rows={rows} onPick={setSelected} onSaved={async id=>{
                         await refreshAuditHistory(); if(await selectAudit(id))setPage("dashboard");
                       }}/>)}
                     {page === "report" && (
@@ -871,7 +879,12 @@ function Workspace({ token, onLogout }) {
                         </>
                     )}
 
-                    {page === "builder" && <Builder policies={policies} initialGroup={group} osProfiles={osProfiles} fallbackTarget={fallbackTarget} />}
+                    {page === "builder" && (!activeAudit || !rows.length ? <p>Выберите проверку в обзоре или загрузите реестр рабочих мест.</p> :
+                      activeAudit.shared || !canEdit ? <p>Модернизация доступна владельцу реестра с правом изменения.</p> :
+                      <Builder key={activeAudit.id} rows={rows} audit={activeAudit} initial={upgrade}
+                        onAsk={prompt=>setHandoff({prompt,id:activeAudit.id})}
+                        onCompare={()=>setPage("scenario")}
+                        onSaved={async id=>{await refreshAuditHistory();if(await selectAudit(id))setPage("dashboard");}}/>)}
                     {page === "ml" && <MLAnalytics fleet={fleet} sessionId={currentSessionId} onPick={setSelected} />}
 
                     {page === "nlp-rules" && (
@@ -890,7 +903,7 @@ function Workspace({ token, onLogout }) {
 
             {handoff && page!=="assistant" && <AssistantDrawer close={()=>setHandoff(null)}>{assistantView}</AssistantDrawer>}
             {selected && (
-                <WorkstationModal audit={activeAudit} onAsk={activeAudit?.shared ? null : askAssistant} key={selected?.id} selected={selected} onClose={() => setSelected(null)}
+                <WorkstationModal onUpgrade={canEdit&&activeAudit&&!activeAudit.shared&&selected.fromBackend?()=>modernize({station:selected.id}):null} audit={activeAudit} onAsk={activeAudit?.shared ? null : askAssistant} key={selected?.id} selected={selected} onClose={() => setSelected(null)}
                     onSave={canEdit && activeAudit && !activeAudit.shared && selected?.fromBackend ? saveWorkstation : undefined} />
             )}
         </div>

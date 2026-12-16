@@ -236,9 +236,6 @@ textarea { resize:vertical; }
 .department-actions p { margin:4px 0; }
 .department-actions small { color:var(--muted); }
 .group-criteria-panel .panel-header { flex-wrap:wrap; }
-.builder-group select { width:100%; }
-.builder-software { border-top:1px solid var(--line); padding-top:12px; overflow-wrap:anywhere; }
-.builder-software summary { cursor:pointer; }
 @media(max-width:600px) {
  .manual-rule-form { grid-template-columns:1fr; }
  .report-summary .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }

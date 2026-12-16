@@ -132,3 +132,19 @@ test('Only explicit minima and matching PCs contribute to policy differences',()
   assert.deepEqual(requirementImpact([first,side('Офис: ОЗУ до 8 ГБ')],rows),[]);
   assert.deepEqual(requirementImpact([[...first,...first],last],rows),[]);
 });
+
+import { budgetHint } from './scenarioOptions.mjs';
+
+test('Budget shortcut uses only one explicit ruble amount',()=>{
+  assert.equal(budgetHint('Бюджет 150 тысяч рублей'),150000);
+  assert.equal(budgetHint('Как увеличить первую волну за 125 000 ₽?'),125000);
+  assert.equal(budgetHint('Бюджет от 20 тыс. руб. до 30 тыс. руб.'),null);
+  assert.equal(budgetHint('Проверь DEMO-002'),null);
+});
+
+test('Saved hardware scenarios participate at their full price in rubles',()=>{
+  const v=variantView({options:{upgrade:{scope:'budget',budget:8000}},upgrade_cost:6000,
+    before:[16,24,8],after:[18,22,8],count:2});
+  assert.equal(affordable([v],'5999'),null);
+  assert.equal(affordable([v],'6000'),v);
+});

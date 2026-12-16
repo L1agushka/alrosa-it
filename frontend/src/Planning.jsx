@@ -69,7 +69,7 @@ export function Waves({waves,onPick,exportReport,onPlan}) {
   </>;
 }
 
-export function Scenarios({audit,rows,onSaved,onPick}) {
+export function Scenarios({audit,rows,onSaved,onPick,onUpgrade}) {
   const [form,setForm]=useState({department:'',ram:'',minimum_ram:'',software:'',replacement:''});
   const [preview,setPreview]=useState(null);
   const [variants,setVariants]=useState([]);
@@ -149,7 +149,7 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
       {budget && <p role="status">{best?
         <><strong>{best.label}</strong> · Прирост первой волны на {best.gain} ПК за {money(best.total/100)} ₽.</>:
         'Среди вариантов с указанной ценой и прежними требованиями нет прироста в пределах бюджета.'}</p>}
-      {variants.map(v=><button key={JSON.stringify(v.form)} disabled={busy||!!saved} className="wave-record" onClick={()=>{setForm(v.form);setPrice(v.price);run(false,v.form,v.price);}}>
+      {variants.map(v=><button key={JSON.stringify(v.upgrade??v.form)} disabled={busy||!!saved} className="wave-record" onClick={()=>{if(v.upgrade)return onUpgrade(v.upgrade);setForm(v.form);setPrice(v.price);run(false,v.form,v.price);}}>
         <span>{v.label}</span><span>Готовы {v.before[0]} → {v.after[0]}</span>
         <span>{v.count} ПК с изменениями {v.total!==null?' · '+money(v.total/100)+' ₽':''}</span></button>)}
     </section>}
