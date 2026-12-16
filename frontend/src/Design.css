@@ -378,7 +378,7 @@ textarea { resize:vertical; }
   .ws-files > * { flex:1 1 10rem; min-width:0; text-align:center; }
   .ws-files .ghost-btn { color:var(--text); text-decoration:none; }
   .wave-cols { grid-template-columns:minmax(0,1fr); }
-  .wave-cols button.mini { min-height:44px; }
+  .app .wave-cols button.mini { min-height:44px; }
   .app .assistant-main { padding:8px 12px max(8px,env(safe-area-inset-bottom)); }
   .app .assistant-main .topbar { margin-bottom:4px; gap:8px; flex-wrap:wrap; }
   .assistant-main .topbar-actions { display:none; }
