@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { mapServerWorkstations, groupTasks, compareTasks } from './preparation.mjs';
 import { apiFetch } from './api';
 import { download } from './engine';
 import { recommendedAction } from './DepartmentReport';
@@ -36,6 +37,7 @@ export function Waves({waves,onPick,exportReport,onPlan}) {
   const [tab,setTab] = useState(0);
   const [table,setTable] = useState(false);
   const [expanded,setExpanded] = useState({});
+  const visibleLimit = table ? 40 : 60;
   const all = waves.flatMap(([,items])=>items);
   const groups = waves.map(([name,items])=>[name,items.filter(r=>(!dept||r.department===dept)&&
     [r.id,r.user,r.department].some(t=>t.toLowerCase().includes(q.trim().toLowerCase())))]);
@@ -57,11 +59,11 @@ export function Waves({waves,onPick,exportReport,onPlan}) {
         <button className="text-button" disabled={!list.length} onClick={()=>exportReport(list,i+1)} aria-label={'Скачать CSV · '+name}>CSV</button></div>
         <p><b>{list.length} ПК</b>{total>0 && ' · '+Math.round(100*list.length/total)+'% выборки'}</p>
         {list.length>0 && <p className="wave-advice">{reasons(list)[0]?.[0] || (i===0?'Проверьте рабочие сценарии.':'Повторите проверку.')}</p>}
-        <div className={table?'wave-list':'chips'}>{list.slice(0,expanded[i] ? list.length : 36).map(r=>
+        <div className={table?'wave-list':'chips'}>{list.slice(0,expanded[i] ? list.length : visibleLimit).map(r=>
           <button type="button" key={r.id} className={table?'wave-record':'mini '+['ok','warn','bad','warn'][i]} onClick={()=>onPick(r)}>
             {r.id}{table&&<><span>{r.department}</span><span>{r.blockers.map(b=>b.text).join(' · ')||'Замечаний нет'}</span></>}
           </button>)}</div>
-        {list.length>36&&<button className="text-button" onClick={()=>setExpanded({...expanded,[i]:!expanded[i]})}>{expanded[i]?'Свернуть':'Показать все · '+list.length}</button>}
+        {list.length>visibleLimit&&<button className="text-button" onClick={()=>setExpanded({...expanded,[i]:!expanded[i]})}>{expanded[i]?'Свернуть':'Показать все · '+list.length}</button>}
       </div>)}</section>
   </>;
 }
@@ -171,6 +173,11 @@ function planStore(key,id){
       clearTimeout(timer);
       timer=setTimeout(store.flush,350);
     },
+    carry(entries){
+      store.tasks={...entries,...store.tasks};
+      store.backup();
+      store.retry();
+    },
     backup(){try{sessionStorage.setItem(key,JSON.stringify({revision,tasks:store.tasks}));}catch{/* best effort */}},
     retry(){store.notify('saving');store.flush();},
     flush(){
@@ -199,7 +206,42 @@ function planStore(key,id){
   return store;
 }
 
-export function Preparation({rows,audit,owner}) {
+function Results({source,rows,tasks,plan,store,state}){
+  const [previous,setPrevious]=useState(null);
+  const [retry,refresh]=useState(0);
+  useEffect(()=>{
+    const ctrl=new AbortController();
+    const base='/api/v1/audit/history/'+source;
+    async function read(path){
+      const res=await apiFetch(path,{signal:ctrl.signal,cache:'no-store'});
+      if(!res.ok)throw Error();
+      return res.json();
+    }
+    Promise.all([read(base),read(base+'/plan')]).then(([prior,data])=>{
+      if(!ctrl.signal.aborted)setPrevious({plan:data.tasks,groups:groupTasks(mapServerWorkstations(prior.workstations),specificAction)});
+    }).catch(()=>{if(!ctrl.signal.aborted)setPrevious({failed:true});});
+    return ()=>ctrl.abort();
+  },[source,retry]);
+  const diff=useMemo(()=>previous?.groups?compareTasks(previous,tasks,rows):null,[previous,tasks,rows]);
+  if(!previous)return <p role="status">Сопоставляем задачи с предыдущей проверкой…</p>;
+  if(previous.failed)return <p>Сравнение с №{source} недоступно. <button className="text-button" onClick={()=>{setPrevious(null);refresh(retry+1);}}>Повторить</button></p>;
+  if(!diff.results.length)return <p>В проверке №{source} замечаний не было.</p>;
+  const count=Object.keys(diff.transfer).filter(name=>!plan[name]).length;
+  return <section className="prep-task">
+    <h3>Что изменилось с проверки №{source}</h3>
+    {diff.results.map(task=><details key={task.name}>
+      <summary>{task.dept} · {task.action} Замечание осталось на {task.remaining.length} из {task.ids.size} ПК{task.unknown.length>0&&" · без сравнения "+task.unknown.length}</summary>
+      {task.before?.owner&&<p>Ответственный в исходном плане — {task.before.owner}</p>}
+      {[[task.remaining,'Замечание осталось'],[task.clear,'Готовы по правилам'],[task.changed,'Прежней задачи нет, остались другие требования'],[task.unknown,'Нет оценки, сменился отдел или ПК отсутствует']].map(([ids,label])=>ids.length?<p key={label}>{label} — {ids.join(', ')}</p>:null)}
+    </details>)}
+    {count>0&&state==='saved'&&<>
+      <p>Для совпадающих задач можно сохранить ответственных, сроки и критерии. Задачи со статусом «Проверено» снова потребуют проверки. Задачи с собственными назначениями останутся без изменений.</p>
+      <button className="ghost-btn" onClick={()=>store.carry(diff.transfer)}>Перенести назначения ({count})</button>
+    </>}
+  </section>;
+}
+
+export function Preparation({rows,audit,owner,onRecheck,rechecking}) {
   const key='preparation:'+owner+':'+audit.id;
   const [plan,setPlan]=useState({});
   const [state,setState]=useState('loading');
@@ -214,16 +256,7 @@ export function Preparation({rows,audit,owner}) {
     return ()=>{store.listener=null;store.flush();window.removeEventListener('beforeunload',warn);};
   },[store,attempt]);
   const [calendar,setCalendar]=useState(false);
-  const tasks=useMemo(()=>{
-    const groups=new Map();
-    for(const row of rows)for(const issue of row.blockers){
-      const action=specificAction(issue);
-      const name=JSON.stringify([row.department,action]);
-      if(!groups.has(name))groups.set(name,{name,dept:row.department,action,ids:new Set()});
-      groups.get(name).ids.add(row.id);
-    }
-    return [...groups.values()].sort((a,b)=>b.ids.size-a.ids.size);
-  },[rows]);
+  const tasks=useMemo(()=>groupTasks(rows,specificAction),[rows]);
   const ordered = calendar ? [...tasks].sort((a,b)=>(plan[a.name]?.date||'9999').localeCompare(plan[b.name]?.date||'9999')) : tasks;
   function update(name,field,value){
     store.update(name,field,value);
@@ -246,14 +279,16 @@ export function Preparation({rows,audit,owner}) {
       [...t.ids].join(', ')].join(' · '))].join('\n'),'text/plain;charset=utf-8');
   }
   return <section className="preparation">
-    <div className="planning-tools"><h2>Задачи по проверке №{audit.id}</h2><button className="ghost-btn" aria-pressed={calendar} onClick={()=>setCalendar(!calendar)}>{calendar?"По числу ПК":"По срокам"}</button>{ordered.some(t=>plan[t.name]?.date)&&<button className="ghost-btn" onClick={saveCalendar}>В календарь · ICS</button>}<button className="ghost-btn" onClick={save}>Скачать план</button></div>
+    <div className="planning-tools"><h2>Задачи по проверке №{audit.id}</h2><button className="ghost-btn" aria-pressed={calendar} onClick={()=>setCalendar(!calendar)}>{calendar?"По числу ПК":"По срокам"}</button>{ordered.some(t=>plan[t.name]?.date)&&<button className="ghost-btn" onClick={saveCalendar}>В календарь · ICS</button>}<button className="ghost-btn" disabled={['loading','error'].includes(state)} onClick={save}>Скачать план</button></div>
     <p role="status">{{saved:'План сохранён на сервере',saving:'Сохраняем изменения…',readonly:'Только просмотр',loading:'Загружаем план…',
       conflict:'План уже изменён. Скачайте свой вариант перед загрузкой серверной версии.',
       failed:'Не удалось сохранить план. Ваши правки остались в этой вкладке.',error:'Не удалось загрузить план.'}[state]}</p>
     {state==='failed'&&<button className="ghost-btn" onClick={()=>store.retry()}>Сохранить ещё раз</button>}
     {['conflict','error'].includes(state)&&<button className="ghost-btn" onClick={()=>{try{sessionStorage.removeItem(key);}catch{/* storage unavailable */}store.reset();reload(n=>n+1);}}>Загрузить с сервера</button>}
     {['loading','error'].includes(state)?null:<>
-    <p>После работ повторите проверку. Статус задачи не меняет волну перехода.</p>
+    <p>Статус задачи не меняет волну. Повторная проверка создаст снимок по текущим правилам с теми же характеристиками ПК.</p>
+    {onRecheck&&<button className="ghost-btn" disabled={state!=='saved'||rechecking} onClick={onRecheck}>{rechecking?'Проверяем…':'Повторить проверку'}</button>}
+    {audit.source&&!audit.shared&&<Results source={audit.source} rows={rows} tasks={tasks} store={store} state={state} plan={plan}/>}
     {!tasks.length&&<p>Замечаний нет. Подтвердите рабочие сценарии с сотрудниками.</p>}
     {ordered.map(t=><section className="prep-task" key={t.name}>
       {calendar&&<strong>{plan[t.name]?.date?new Date(plan[t.name].date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}):'Без срока'}</strong>}

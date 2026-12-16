@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Icon from '../Icon';
 import { request } from './client';
 
-import { checkDocuments, documentTypes } from './documents.mjs';
+import { checkDocuments, documentTypes, materialDate, changedLimits } from './documents.mjs';
 
 // Adapted from Sinoniks ChatAttachments. Keep local files local until the user sends.
 export function AttachmentTray({ files, remove, busy, progress }) {
@@ -28,16 +28,23 @@ function Comparison({files,chatId}) {
         const other=new Set(lines[1-i]);
         return list.map((value,index)=>({value,n:index+1})).filter(x=>x.value&&!other.has(x.value));
       });
-      setComparison({diff});
+      setComparison({diff,limits:changedLimits(diff)});
     }catch(e){setComparison({error:e.message});}
   }
   return <section>
     <button type="button" className="text-button" disabled={comparison?.loading} onClick={compare}>Сравнить текст без модели</button>
     {comparison?.error&&<p role="alert">{comparison.error}</p>}
     {comparison?.diff&&<>
-      <p>Строки, которые есть только в одной версии. Перестановки и повторы не учитываются.</p>
+      {comparison.limits.length>0&&<div className="limit-changes">
+        <strong>Различаются значения в похожих строках ({comparison.limits.length})</strong>
+        {comparison.limits.slice(0,5).map(pair=><div key={pair[0].n}>{pair.map((row,i)=><p key={i}>
+          <b>{files[i].name} · {files[i].digest.slice(0,8)} · строка {row.n}</b><br/>{row.value}
+        </p>)}</div>)}
+        <p>{comparison.limits.length>5?'Здесь показаны первые пять пар. ':''}Сверьте редакции перед изменением правил. Расчёт по реестру остаётся прежним.</p>
+      </div>}
+      <p>Показаны строки, которые встречаются только в одном файле. Порядок строк и число повторов не учитываются.</p>
       {comparison.diff.map((changes,i)=><details key={files[i].id} open>
-        <summary>{files[i].name} · {files[i].digest.slice(0,8)} · {changes.length} строк</summary>
+        <summary>{files[i].name} · {files[i].digest.slice(0,8)} · {materialDate(files[i].created_at)} · {changes.length} строк</summary>
         {changes.slice(0,50).map(row=><p key={row.n}>{row.n} · {row.value}</p>)}
         {changes.length>50&&<p>Показаны первые 50 отличий.</p>}
       </details>)}
@@ -93,7 +100,7 @@ export function AttachmentDialog({ chatId, files, onSelect, onFiles, onClose, au
             const selected = files.some(f => f.id === item.id);
             return <button type="button" key={item.id} aria-pressed={selected} disabled={!selected && files.length >= 5}
               onClick={() => onSelect(selected ? files.filter(f => f.id !== item.id) : [...files, item])}>
-              <Icon name={selected ? 'check' : 'file'}/><span>{item.name}</span><small title={item.digest}>{item.created_at&&"v"+(library.filter(x=>x.name===item.name).reverse().findIndex(x=>x.id===item.id)+1)+" · "}{item.created_at ? (library.find(row=>row.name===item.name)?.id===item.id?'Текущая · ':'')+new Date(item.created_at.replace(/([0-9])$/, '$1Z')).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}) : 'Общий'}</small>
+              <Icon name={selected ? 'check' : 'file'}/><span>{item.name}</span><small title={item.digest}>{item.created_at&&"v"+(library.filter(x=>x.name===item.name).reverse().findIndex(x=>x.id===item.id)+1)+" · "}{item.created_at ? (library.find(row=>row.name===item.name)?.id===item.id?'Текущая · ':'')+materialDate(item.created_at) : 'Общий'}</small>
             </button>;
           })}
         </div>

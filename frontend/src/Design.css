@@ -681,3 +681,7 @@ textarea { resize:vertical; }
   .scenario-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
 .wave-advice { overflow-wrap:anywhere; }
+
+.limit-changes { border-left:2px solid var(--ice); padding-left:12px; margin-block:12px; overflow-wrap:anywhere; }
+.limit-changes b { color:var(--text); }
+.prep-task details summary { line-height:1.5; }

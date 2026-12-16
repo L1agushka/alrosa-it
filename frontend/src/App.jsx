@@ -1,3 +1,4 @@
+import { mapServerWorkstations } from './preparation.mjs';
 import { Waves, WaveActions, Scenarios, Preparation } from "./Planning";
 import PrivacySettings from "./PrivacySettings.jsx";
 import { clearClarificationDrafts } from "./assistant/clarificationDraft";
@@ -128,44 +129,6 @@ function Criteria({ c, set, osProfiles = [], fallbackTarget, canEdit }) {
    Кнопка запуска анализа
    ───────────────────────────────────────────── */
 
-
-/* ─────────────────────────────────────────────
-   Маппинг серверных данных.
-   ───────────────────────────────────────────── */
-const mapServerWorkstations = (workstations) => {
-    return (workstations || []).map((ws) => {
-        const assess = ws.assessment || {};
-        const status = {ready: "Готов", upgrade_required: "Частично", blocked: "Не готов"}[assess.status] || "Нет оценки";
-        const blockers = (assess.hardware_issues || []).map(text => ({type: "Оборудование", text, fix: "Проверить требования к оборудованию"}));
-        for (const issue of assess.blockers || []) {
-            blockers.push({type: issue.severity === "software" ? "ПО" : "Ограничение", text: issue.message, fix: "Разобрать причины в карточках рабочих мест"});
-        }
-        const installed = Array.isArray(ws.installed_software)
-            ? ws.installed_software
-            : [];
-
-        return {
-            fromBackend: true,
-            id: ws.workstation_ext_id || ws.workstation_id || `WS-${ws.id}`,
-            user: ws.user_fullname || "—",
-            department:
-                typeof ws.department === "object"
-                    ? (ws.department?.name || "—")
-                    : (ws.department || "—"),
-            os: ws.current_os || "",
-            targetOs: assess.target_os_name || "",
-            ram: Number(ws.ram_gb) || 0,
-            cores: Number(ws.cpu_cores) || 0,
-            disk: Number(ws.disk_gb) || 0,
-            programs: installed.length,
-            installed,
-            status,
-            wave: assess.wave ? `Волна ${assess.wave}` : "—",
-            score: assess.score ?? null,
-            blockers,
-        };
-    });
-};
 
 /* ─────────────────────────────────────────────
    Главный компонент
@@ -858,7 +821,7 @@ function Workspace({ token, onLogout }) {
                     {page === "waves" && <Waves key={currentSessionId} waves={waves} onPick={setSelected} exportReport={exportReport} onPlan={()=>setPage("preparation")}/>}
                     {["scenario","preparation"].includes(page) && (!activeAudit ?
                       <p>Выберите проверку в обзоре или загрузите реестр в рабочих местах.</p> :
-                      page==="preparation" ? <Preparation key={activeAudit.id} owner={me.id} audit={activeAudit} rows={rows}/> :
+                      page==="preparation" ? <Preparation onRecheck={canEdit&&!activeAudit.shared?recheckAudit:null} rechecking={rechecking} key={activeAudit.id} owner={me.id} audit={activeAudit} rows={rows}/> :
                       activeAudit.shared || !canEdit ? <p>Сценарии доступны для собственного реестра с правом изменения.</p> :
                       <Scenarios key={activeAudit.id} audit={activeAudit} rows={rows} onPick={setSelected} onSaved={async id=>{
                         await refreshAuditHistory(); if(await selectAudit(id))setPage("dashboard");

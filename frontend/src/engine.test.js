@@ -50,3 +50,39 @@ test('document picker accepts text, DOCX and PDF but keeps registries separate',
   assert.match(checkDocuments([{name:'scan.pdf', size:901*1024}], []), /900/);
   assert.match(checkDocuments([files[0], files[0]], []), /именем/);
 });
+
+import { mapServerWorkstations,groupTasks,compareTasks } from './preparation.mjs';
+import { changedLimits,materialDate } from './assistant/documents.mjs';
+
+test('Recheck keeps assignments only for continuing work and does not treat missing records as ready',()=>{
+  const issue={text:'ОЗУ'};
+  const row=id=>({id,department:'ИТ',status:'Частично',blockers:[issue]});
+  const group=rows=>groupTasks(rows,x=>x.text);
+  const groups=group([1,2,3,4,5,6].map(row));
+  const key=groups[0].name;
+  const plan={[key]:{owner:'ИТ',status:'Проверено',date:'2027-01-20'}};
+  const rows=[row(1),{...row(2),status:'Готов',blockers:[]},{...row(3),department:'Другой отдел'},
+    {...row(4),status:'Нет оценки'}, {...row(5),blockers:[{text:'Диск'}]}];
+  const {results:[delta],transfer}=compareTasks({groups,plan},group(rows),rows);
+  assert.deepEqual(delta.clear,[2]);
+  assert.deepEqual(delta.remaining,[1]);
+  assert.deepEqual(delta.changed,[5]);
+  assert.deepEqual(delta.unknown,[3,4,6]);
+  assert.deepEqual(transfer[key],{...plan[key],status:'К выполнению'});
+  assert.deepEqual(compareTasks({groups,plan},group([row(7)]),[row(7)]).transfer,{});
+});
+test('Critical memory produces one hardware issue, 40 workstations stay addressable',()=>{
+  const items=Array.from({length:40},(_,i)=>({workstation_ext_id:'PC-'+i,department:'Офис',
+    assessment:{wave:3,status:'blocked',hardware_issues:['ОЗУ: 2 (требуется 4)'],blockers:[]}}));
+  const mapped=mapServerWorkstations(items);
+  assert.equal(mapped[0].blockers.length,1);
+  assert.equal(mapped[0].blockers[0].type,'Оборудование');
+  assert.equal(groupTasks(mapped,x=>x.text)[0].ids.size,40);
+});
+test('Document comparison matches only equivalent contexts with unambiguous quantities',()=>{
+  const rows=(...lines)=>lines.map((value,i)=>({value,n:i+1}));
+  assert.equal(changedLimits([rows('Офис ОЗУ 8 ГБ'),rows('Офис ОЗУ 16 ГБ')]).length,1);
+  assert.equal(changedLimits([rows('Офис ОЗУ 8 ГБ'),rows('Инженеры ОЗУ 16 ГБ')]).length,0);
+  assert.equal(changedLimits([rows('8 ГБ','16 ГБ'),rows('32 ГБ')]).length,0);
+  assert.equal(materialDate('2026-12-16T00:00:00+00:00'),materialDate('2026-12-16T00:00:00Z'));
+});
