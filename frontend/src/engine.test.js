@@ -148,3 +148,19 @@ test('Saved hardware scenarios participate at their full price in rubles',()=>{
   assert.equal(affordable([v],'5999'),null);
   assert.equal(affordable([v],'6000'),v);
 });
+
+import { lookup, softwareGroups } from './softwareGroups.mjs';
+
+test('Group software aliases without mixing exact versions, departments or counting PCs twice',()=>{
+  const machine={id:'A',department:'Офис',user:'Пётр',installed:['CAD 2024','CAD 2025'],
+    blockers:[{type:'ПО',text:'CAD 2024 · Уточнить совместимость'},{type:'ПО',text:'CAD 2024 · Проверить'}]};
+  const rows=[machine,{...machine,id:'B',department:'ИТ'}];
+  const groups=softwareGroups(rows);
+  assert.equal(groups.length,2);
+  assert.equal(groups[0].ids.size,1);
+  assert.equal(groups[0].unknown,true);
+  assert.deepEqual(groups[0].variants,['CAD 2024','CAD 2025']);
+  assert.equal(lookup(rows,'петр').length,2);
+  assert.equal(lookup(rows,'cad  2024').length,2);
+  assert.equal(lookup(rows,'офис').length,1);
+});

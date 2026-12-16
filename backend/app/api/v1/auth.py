@@ -22,7 +22,8 @@ from ...dependencies.auth import get_current_user
 from ...models import User
 from ...schemas.auth import CurrentUserRead, Registration
 from ...services.registration import InvalidInvitation, register_account
-from ...services.showcase import open_guest_workspace
+from ...services.showcase import open_guest_workspace, guest_expired, seed_register
+from ...repositories.audit import AuditUnitOfWork
 
 
 router = APIRouter()
@@ -108,6 +109,14 @@ def _check_showcase(expected: bool) -> None:
 @router.get("/showcase", summary="Доступность гостевой демонстрации")
 def showcase_status() -> dict[str, bool]:
     return {"enabled": settings.deployment_mode == "showcase"}
+
+
+@router.post("/showcase/restore", status_code=201)
+def restore_guest_registry(current: Annotated[User, Depends(get_current_user)],
+                           db: Annotated[Session, Depends(get_db)]) -> dict[str, int]:
+    _check_showcase(expected=True)
+    with AuditUnitOfWork(db) as work:
+        return {"id": seed_register(work, current.id).id}
 
 
 @router.post("/showcase", status_code=201, summary="Открыть личный учебный реестр")
@@ -196,7 +205,7 @@ def refresh(
 
     user = db.get(User, user_id)
 
-    if not user or not user.is_active or user.auth_version != version:
+    if not user or not user.is_active or user.auth_version != version or guest_expired(user):
         raise HTTPException(status_code=401, detail="Пользователь недоступен")
 
     _set_auth_cookies(response, user.id, user.auth_version)

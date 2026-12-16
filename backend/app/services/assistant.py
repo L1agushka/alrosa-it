@@ -16,6 +16,8 @@ from ..schemas.group_policy import CustomRuleCreate
 from ..schemas.migration_conditions import Condition, Conditions, ConditionsCommand, ConditionsHistory, ConditionsRevision, PlanConfirmation, PlanReceipt, Step
 from .migration_diagram import build_scene, export_drawio
 from .decision_map import Place, decision_pages
+from .scenarios import simulate
+from ..schemas.scenarios import Scenario, Upgrade, Hardware
 from .inventory_edits import propose, inventory_csv
 from .group_policy import get_policy, revision
 from .local_assistant import PLACE_QUESTION, answer_for_place, offline_answer
@@ -85,7 +87,9 @@ class AssistantService:
         allow_models = not model_free and settings.assistant_budget_usd > 0
         local_model = bool(allow_models and local_model_endpoint())
         registry_available = bool(settings.assistant_budget_usd > 0 and registry_model_endpoint())
-        return {"configured": True, "mode": "local_model" if local_model else "offline",
+        reserved = self.repository.reserved_total() if settings.deployment_mode == "showcase" else 0
+        return {"budget_low": bool(settings.assistant_budget_usd and float(reserved) >= settings.assistant_budget_usd * 0.8),
+                "configured": True, "mode": "local_model" if local_model else "offline",
                 "cloud_available": bool(allow_models and cloud_model_endpoint()),
                 "privacy_mode": model_free,
                 "registry_model_available": registry_available,
@@ -102,12 +106,12 @@ class AssistantService:
         with self.work:
             return self.repository.set_registry_access(owner_id, enabled)
 
-    def call_registry_model(self, owner_id: int, messages: list[dict[str, str]]):
+    def call_registry_model(self, owner_id: int, messages: list[dict[str, str]], *, calculations: bool = False):
         with self.work:
             self.repository.lock_model_dispatch(owner_id)
             if not self.repository.registry_access(owner_id):
                 raise ProviderError("registry_model_access_revoked")
-            return complete_json(messages, registry_model_endpoint(), timeout=45, registry_tools=True)
+            return complete_json(messages, registry_model_endpoint(), timeout=45, registry_tools="calculations" if calculations else True)
 
     def call_model(self, owner_id: int, request: CloudBrief | list[dict[str, str]]):
         # Shared for this account only. Enabling privacy waits until calls already dispatched finish.
@@ -590,7 +594,7 @@ class AssistantService:
                 with self.work:
                     self.repository.allocate_budget(self.repository.lock_budget(), estimated_reservation(request), limit)
             dispatched = True
-            return self.call_registry_model(owner_id, request)
+            return self.call_registry_model(owner_id, request, calculations=command.context.rows and command.context.rules)
 
         def read_page(query: registry_assistant.RegistryPage):
             if not publish(stage="Проверяю рабочие места"):
@@ -601,8 +605,49 @@ class AssistantService:
                 raise ProviderError("registry_model_access_revoked")
             return registry_assistant.page(self.repository, audit_id, query)
 
+        reports = []
+
+        def calculate(query):
+            if not command.context.rows or not command.context.rules:
+                return {"error":"Для расчёта нужны разрешения на строки и правила."}
+            if not publish(stage="Считаю эффект по реестру"):
+                raise ProviderError("request_cancelled")
+            audit = self.repository.accessible_audit(audit_id, owner_id, admin)
+            if not audit or audit.created_by != owner_id:
+                raise ProviderError("registry_model_access_revoked")
+            items = tuple(r for r in self.repository.inventory(audit_id)
+                          if not query.department or r.department == query.department)
+            if not items:
+                return {"error":"В указанном отделе нет рабочих мест. Уточните название."}
+            if isinstance(query, registry_assistant.SoftwareRequest):
+                try:
+                    data = simulate_exact_allow(audit, query.department, query.software, items)
+                except AuditError as exc:
+                    return {"error":str(exc)}
+                title = f"{query.department} · {query.software}"
+                before, after = (data[key].get("ready", 0) for key in ("before","after"))
+                data["basis"] = "Совместимость предполагается только для прогноза по сохранённым правилам"
+                note = "Сначала подтвердите совместимость ПО."
+            else:
+                ctx = AuditUnitOfWork(self.work.db).audits.load_context(
+                    audit.target_os.name, {r.department for r in items}, owner_id)
+                prices = Hardware(ram=3000, cores=8000, disk=4000)
+                command_ = Scenario(upgrade=Upgrade(station=items[0].workstation_id, scope="budget",
+                                                     prices=prices, budget=query.budget))
+                result, _ = simulate(items, ctx, command_)
+                before, after = result.before[0], result.after[0]
+                title = query.department or "Весь реестр"
+                data = dict(department=title, before=result.before, after=result.after,
+                            budget=query.budget, cost=result.upgrade.cost, training_rates_rub=prices.model_dump(),
+                            count=len(result.changes), sample=[r.id for r in result.changes[:12]])
+                note = f"Учебные цены. Расходы {result.upgrade.cost} из {query.budget} ₽. Действующие правила."
+            reports.append((title,before,after,note))
+            return data
+
         try:
-            answer, usage, citations = registry_assistant.analyse(messages, sources_by_ref, dispatch, read_page)
+            answer, usage, citations = registry_assistant.analyse(messages, sources_by_ref, dispatch, read_page, calculate)
+            if reports:
+                answer = registry_assistant.with_calculations(answer, reports, audit_id)
             if answer.changes or answer.additions:
                 propose(self.repository.inventory(audit_id), answer.changes, answer.additions)
             if answer.blocker_proposal:

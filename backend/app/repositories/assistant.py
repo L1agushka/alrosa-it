@@ -229,6 +229,10 @@ class AssistantRepository:
             .where(AssistantTurn.conversation_id == conversation_id)
             .order_by(AssistantTurn.created_at, AssistantTurn.id).limit(100))]
 
+    def reserved_total(self) -> Decimal:
+        budget = self.db.get(AssistantBudget, 1)
+        return budget.allocated_usd if budget else Decimal(0)
+
     def lock_budget(self) -> AssistantBudget:
         self.db.execute(insert(AssistantBudget).values(id=1, allocated_usd=0).on_conflict_do_nothing())
         return self.db.scalar(select(AssistantBudget).where(AssistantBudget.id == 1).with_for_update())

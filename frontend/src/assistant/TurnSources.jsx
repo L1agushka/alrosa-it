@@ -57,7 +57,7 @@ export default function TurnSources({ chatId, turn }) {
         ))}</ul> : <p>ОС по умолчанию — {source.target_os}</p>}{source.summary &&
         <p>{source.summary.total} мест: {source.summary.ready} соответствуют правилам, {source.summary.upgrade_required} требуют подготовки, {source.summary.blocked} с блокировкой.</p>}</>}
     </section>}
-    {turn.response.facts?.length > 0 && <><p>Что ассистент учёл из диалога</p><ul>{turn.response.facts.map((fact,index) => <li key={index}>{fact}</li>)}</ul></>}
+    {turn.response.facts?.length > 0 && <><p>Основания ответа</p><ul>{turn.response.facts.map((fact,index) => <li key={index}>{fact}</li>)}</ul></>}
     </div>
   </details>}
   {groupDocuments(turn.material_sources).map(([key, fragments]) => (

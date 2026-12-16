@@ -110,6 +110,16 @@ def update_plan(session_id: int, change: PlanUpdate, service: Service, current: 
     return service.save_plan(session_id, None if current.role.value == "admin" else current.id, change)
 
 
+class SoftwareImpactQuery(BaseModel):
+    department: str = Field(min_length=1, max_length=255)
+    software: str = Field(min_length=1, max_length=255)
+
+
+@router.post("/history/{session_id}/software-impact")
+def software_impact(session_id: int, query: SoftwareImpactQuery, service: Service, current: Viewer) -> dict:
+    return service.software_impact(session_id, current.id, query.department, query.software)
+
+
 @router.get("/history/{session_id}/scenarios")
 def scenarios(session_id: int, service: Service, current: InventoryEditor) -> list[ScenarioSummary]:
     return service.scenarios(session_id, current.id)

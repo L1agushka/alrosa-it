@@ -206,6 +206,12 @@ class AuditService:
             row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os,
         ) for row in source.workstations)
 
+    def software_impact(self, audit_id: int, user_id: int, department: str, software: str) -> dict:
+        from .rule_impact import simulate_exact_allow
+        audit = self.uow.audits.managed(audit_id, user_id)
+        source = self.get(audit_id, user_id)
+        return simulate_exact_allow(audit, department, software, self._inventory(source))
+
     def restore(self, audit_id: int, user_id: int) -> AuditUploadResponse:
         with self.uow:
             current = self.uow.audits.managed(audit_id, user_id, lock=True)

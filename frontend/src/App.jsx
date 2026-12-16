@@ -14,7 +14,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import "./Design.css";
 import { Panel } from "./ui";
-import Builder from "./Builder";
+import { RegisterSearch } from './DecisionSummary';
+import { lazy, Suspense } from "react";
+const Builder = lazy(()=>import("./Builder"));
 import DepartmentReport from "./DepartmentReport";
 import AuditAccess from "./AuditAccess";
 import { effectiveCriteria, policyValues, rebasePolicyDraft } from "./groupCriteria";
@@ -545,7 +547,7 @@ function Workspace({ token, onLogout }) {
         setRechecking(true);
         setError("");
         try {
-            const response = await apiFetch(`/api/v1/audit/history/${activeAudit.id}/${action==="restore"?"restore":"recheck"}`, {
+            const response = await apiFetch(action==="seed"?"/api/v1/auth/showcase/restore":`/api/v1/audit/history/${activeAudit.id}/${action==="restore"?"restore":"recheck"}`, {
                 method: "POST", headers: {"Content-Type":"application/json"}, body: "{}",
             });
             const data = await readResponse(response, "Не удалось повторить проверку");
@@ -686,6 +688,8 @@ function Workspace({ token, onLogout }) {
                 </div>
                 <button className="mode-switch" onClick={() => { setEntered(false); setNavOpen(false); }}>Выбрать режим<Icon name="arrow"/></button>
                 <nav className="navigation" aria-label="Разделы сервиса">
+                    {entered&&rows.length>0&&<RegisterSearch key={activeAudit?.id} rows={rows} enabled={!handoff&&!selected}
+                      onPick={row=>{setNavOpen(false);setSelected(row);}}/>}
                     {navigation.filter(i => i.id !== "admin" || isAdmin).map((i) => (
                       <div key={i.id} className="nav-entry">
                         {i.id==="builder" && <button className="nav-item nav-start" aria-expanded={(toolsOpen??["builder","ml"].includes(page))}
@@ -770,7 +774,8 @@ function Workspace({ token, onLogout }) {
                     </div>}
                     {error && <div className="error" role="alert">{error}</div>}
                     {page === "assistant" && me && assistantView}
-                    {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={(department,status) => { setStationFilter({department,status}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
+                    {page === "dashboard" && <Overview showcase={me.showcase} onPlan={()=>setPage('preparation')} onUpgrade={()=>modernize({scope:'budget'})}
+                      onAsk={prompt=>setHandoff({prompt,id:activeAudit.id})} rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={(department,status) => { setStationFilter({department,status}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (
                         <Workstations
@@ -881,10 +886,10 @@ function Workspace({ token, onLogout }) {
 
                     {page === "builder" && (!activeAudit || !rows.length ? <p>Выберите проверку в обзоре или загрузите реестр рабочих мест.</p> :
                       activeAudit.shared || !canEdit ? <p>Модернизация доступна владельцу реестра с правом изменения.</p> :
-                      <Builder key={activeAudit.id} rows={rows} audit={activeAudit} initial={upgrade}
+                      <Suspense fallback={<p role="status">Загружаем модернизацию…</p>}><Builder key={activeAudit.id} rows={rows} audit={activeAudit} initial={upgrade}
                         onAsk={prompt=>setHandoff({prompt,id:activeAudit.id})}
                         onCompare={()=>setPage("scenario")}
-                        onSaved={async id=>{await refreshAuditHistory();if(await selectAudit(id))setPage("dashboard");}}/>)}
+                        onSaved={async id=>{await refreshAuditHistory();if(await selectAudit(id))setPage("dashboard");}}/></Suspense>)}
                     {page === "ml" && <MLAnalytics fleet={fleet} sessionId={currentSessionId} onPick={setSelected} />}
 
                     {page === "nlp-rules" && (

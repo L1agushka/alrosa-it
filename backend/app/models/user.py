@@ -18,6 +18,7 @@ class User(Base):
     llm_privacy_mode = Column(Boolean, nullable=False, server_default=true())
     llm_registry_access = Column(Boolean, nullable=False, server_default=false())
     auth_version = Column(Integer, server_default="0", nullable=False)
+    demo_expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     department = relationship("Department", back_populates="users")

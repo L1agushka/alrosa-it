@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
+import { DecisionSummary } from './DecisionSummary';
 import Icon from './Icon';
 import Mosaic from './Mosaic';
 import AuditComparison from './AuditComparison';
 
-export default function Overview({ rows, blockers, audit, history, rechecking, onRecheck, onSelectAudit, onDepartment, onReason, onReport, onCriteria, onUpload, canEdit, loading, scanKey, onPick }) {
+export default function Overview({ showcase, onPlan, onUpgrade, onAsk, rows, blockers, audit, history, rechecking, onRecheck, onSelectAudit, onDepartment, onReason, onReport, onCriteria, onUpload, canEdit, loading, scanKey, onPick }) {
   const departments = useMemo(() => {
     const map = new Map();
     rows.forEach(row => {
@@ -48,6 +49,11 @@ export default function Overview({ rows, blockers, audit, history, rechecking, o
       </select></label>
       {canEdit && !audit?.shared && <button className="ghost-btn" onClick={onRecheck} disabled={rechecking}>{rechecking ? 'Проверяем реестр…' : 'Проверить по актуальным правилам'}</button>}
     </div>
+    {showcase&&<details className="restore-audit"><summary>Вернуть учебный реестр</summary>
+      <p>Появится отдельная проверка с 48 исходными ПК. Ваши проверки и настройки сохранятся.</p>
+      <button className="ghost-btn" disabled={rechecking} onClick={()=>onRecheck('seed')}>Создать учебную копию</button>
+    </details>}
+    {audit&&<DecisionSummary key={audit.id} audit={audit} rows={rows} onPlan={onPlan} onUpgrade={onUpgrade} onAsk={onAsk} onPick={onPick} editable={canEdit&&!audit.shared}/>}
     {previous && canEdit && !audit.shared && <details className="restore-audit" key={'restore-'+audit.id}>
       <summary>Восстановить реестр из проверки №{previous.id}</summary>
       <p>Создадим новую проверку с прежними строками и целевой ОС. Текущая версия сохранится. Правила и блокировки останутся действующими.</p>

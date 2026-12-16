@@ -1,0 +1,21 @@
+.desk-lookup {
+  color:var(--text); background:var(--bg); width:min(620px,94vw); max-height:75dvh;
+  border:1px solid var(--line); border-radius:12px; padding:16px; margin:auto;
+}
+.desk-lookup::backdrop { background:rgba(12,14,16,.65); }
+.desk-lookup form,.decision-links { display:flex; align-items:center; gap:8px 20px; }
+.desk-lookup form .search { flex:1; min-width:0; font-size:16px; }
+.lookup-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; background:none;
+  text-align:left; width:100%; color:var(--text); min-height:48px; border:0; border-top:1px solid var(--line);
+  padding:12px 8px; overflow-wrap:anywhere; }
+.lookup-row:hover { background:var(--panel); }
+.lookup-row span,.decision-software p { color:var(--muted); }
+.decision-summary { padding:12px 0 20px; margin-block:12px; border-block:1px solid var(--line); }
+.decision-software { display:grid; gap:16px 28px; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); margin-top:12px; }
+.decision-software label { display:grid; gap:12px; align-content:start; font-weight:600; }
+.decision-software .search { min-width:0; width:100%; font-size:16px; }
+.decision-software p { margin:4px 0; overflow-wrap:anywhere; }
+.decision-software summary { cursor:pointer; padding:8px 0; }
+.decision-links { flex-wrap:wrap; }
+.decision-summary .text-button { min-height:36px; white-space:normal; text-align:left; }
+.decision-links svg { width:16px; height:16px; flex:none; }

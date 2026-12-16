@@ -259,8 +259,35 @@ def read_events(response: httpx.Response) -> dict:
     raise ProviderError("provider_invalid_response")
 
 
+def registry_functions(responses: bool) -> list[dict]:
+    text = {"type":"string", "minLength":1, "maxLength":255}
+    tools = []
+    for name, description, fields, required in (
+        ("plan_upgrades", "Максимальный прирост первой волны при заданном бюджете в рублях.",
+         {"budget":{"type":"integer","minimum":0,"maximum":10**12},"department":text}, ["budget"]),
+        ("software_impact", "Прогноз при подтверждении совместимости одной программы в отделе.",
+         {"department":text,"software":text}, ["department","software"]),
+    ):
+        fn = {"name":name, "description":description, "strict":False,
+              "parameters":{"type":"object","properties":fields,"required":required,"additionalProperties":False}}
+        tools.append({"type":"function", **(fn if responses else {"function":fn})})
+    return tools
+
+
+def registry_call(payload: dict, responses: bool) -> dict | None:
+    if responses:
+        calls = [item for item in payload.get("output", []) if item.get("type") == "function_call"]
+    else:
+        calls = [item["function"] for item in payload["choices"][0]["message"].get("tool_calls") or []]
+    if not calls:
+        return None
+    if len(calls) != 1 or calls[0].get("name") not in ("plan_upgrades", "software_impact"):
+        raise ProviderError("provider_invalid_registry_reply")
+    return {calls[0]["name"]: decode_model_json(calls[0]["arguments"])}
+
+
 def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeout: int,
-                  registry_tools: bool = False) -> tuple[dict, dict[str, int]]:
+                  registry_tools: bool | str = False) -> tuple[dict, dict[str, int]]:
     if endpoint is None:
         raise ProviderError("model_endpoint_forbidden")
     cloud = endpoint in {CHAT_CLOUD_ENDPOINT, RESPONSES_CLOUD_ENDPOINT}
@@ -277,6 +304,8 @@ def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeo
                    "response_format": {"type": "json_object"}, "reasoning": {"effort": "low"}}
         if cloud:
             payload["provider"] = {"only": ["openai"], "allow_fallbacks": False}
+    if registry_tools == "calculations":
+        payload.update(tools=registry_functions(responses_api), parallel_tool_calls=False)
     if responses_api and registry_tools and sink.get() is not None:
         payload["stream"] = True
     proxy = (settings.assistant_cloud_proxy or None) if cloud else None
@@ -299,6 +328,10 @@ def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeo
                     payload = read_events(response)
                 else:
                     payload = decode_model_json(bounded_response_body(response).decode("utf-8"))
+        if registry_tools:
+            call = registry_call(payload, responses_api)
+            if call:
+                return call, normalize_usage(payload.get("usage"))
         content = responses_text(payload) if responses_api else payload["choices"][0]["message"]["content"]
         if not isinstance(content, str):
             raise ProviderError("provider_invalid_response")

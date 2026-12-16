@@ -35,7 +35,8 @@ def get_current_user(
 
     user = db.get(User, user_id)
 
-    if user is None or not user.is_active or user.auth_version != version:
+    from ..services.showcase import guest_expired
+    if user is None or not user.is_active or user.auth_version != version or guest_expired(user):
         raise credentials_exc
 
     return user

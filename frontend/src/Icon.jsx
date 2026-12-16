@@ -1,4 +1,5 @@
 const paths = {
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
   chat: 'M4 5h16v11H9l-5 4V5Z',
   overview: 'M4 4h7v7H4zM15 4h5v5h-5zM4 15h5v5H4zM13 13h7v7h-7z',
   workstations: 'M3 4h18v12H3zM8 20h8M12 16v4',

@@ -111,6 +111,8 @@ def test_showcase_scenario(monkeypatch):
         url = f"{history}/{source['id']}/scenario"
         shelf = url + "s"
         assert client.get(shelf).json() == []
+        impact = client.post(url[:-8]+"software-impact",json={"department":"Инженеры","software":"AutoCAD"})
+        assert impact.json()["matched"] == 8 and impact.json()["after"]["ready"] == 8
         assert client.post(url[:-8]+"restore").status_code == 409
         options = {"station":"DEMO-002", "prices":{"ram":3000, "cores":8000, "disk":4000}}
         def project(**kwargs):
@@ -192,6 +194,54 @@ def test_restricted_context_stream(monkeypatch):
         events=[json.loads(line[5:]) for line in response.text.splitlines() if line.startswith("data:")]
         assert events[-1]["result"]["response"]["message"] == "Сводка готова",events
 
+        calls = []
+        def budget(messages, endpoint, **kwargs):
+            calls.append(1)
+            if len(calls)==1:
+                return {"plan_upgrades":{"department":"Офис","budget":8999}}, {}
+            info = json.loads(messages[-1]["content"].split(": ",1)[1])
+            assert info["cost"] == 6000 and info["count"] == 2
+            return {"answer":{"message":"Два места"}}, {}
+        monkeypatch.setattr(assistant,"complete_json",budget)
+        turn = guest.post(prefix+"/conversations/"+chat["id"]+"/turns",
+                          json={"request_id":str(uuid4()),"registry_model":True,"message":"Бюджет 8999 руб."}).json()
+        assert turn["response"]["plan_proposal"]["step"]
+        assert len(turn["response"]["diagram"]["nodes"]) == 4
+        assert len(guest.get("/api/v1/audit/history").json()) == 1
+        def restricted(messages, endpoint, **kwargs):
+            if "Результат инструмента" in messages[-1]["content"]:
+                assert "нужны разрешения" in messages[-1]["content"]
+                return {"answer":{"message":"Расчёт недоступен"}}, {}
+            return {"software_impact":{"department":"Инженеры","software":"AutoCAD"}}, {}
+        monkeypatch.setattr(assistant,"complete_json",restricted)
+        denied = guest.post(prefix+"/conversations/"+chat["id"]+"/turns",json={
+            "request_id":str(uuid4()),"registry_model":True,"message":"Проверь программу",
+            "context":{"rows":False,"rules":False}}).json()
+        assert denied["response"]["message"] == "Расчёт недоступен"
+
+
+def test_expiry_and_restore(monkeypatch):
+    from datetime import datetime, timedelta
+    from app.core.config import settings
+    from app.core.database import SessionLocal
+    from app.models import User, AuditSession
+    from conftest import browser_client
+    with browser_client() as a, browser_client() as b:
+        monkeypatch.setattr(settings, "deployment_mode", "showcase")
+        path = "/api/v1/auth/showcase"
+        assert a.post(path).status_code == 201
+        a.headers["X-CSRF-Token"] = a.cookies["csrf_token"]
+        copy_id = a.post(path + "/restore").json()["id"]
+        assert len(a.get("/api/v1/audit/history").json()) == 2
+        uid = a.get("/api/v1/auth/me").json()["id"]
+        with SessionLocal() as db:
+            db.get(User,uid).demo_expires_at = datetime.utcnow()-timedelta(minutes=1)
+            db.commit()
+        assert a.get("/api/v1/audit/history").status_code == 401
+        assert b.post(path).status_code == 201
+        with SessionLocal() as db:
+            assert db.get(User,uid) is None and db.get(AuditSession,copy_id) is None
+
 
 def test_plan_persistence_and_versions(monkeypatch):
     from app.core.config import settings
@@ -226,3 +276,12 @@ def test_semantic_retrieval_without_shared_words():
     first, second = rank_scores(query, passages)
     assert first > second
     assert rank_scores("OFF-003", ["OFF-004"])[0] == 0
+
+
+def test_native_registry_functions():
+    from app.integrations.migration_provider import registry_call, registry_functions
+    tool = {"name":"plan_upgrades","arguments":'{"budget":12000}'}
+    assert len(registry_functions(True)) == 2
+    for obj,mode in [({"output":[{"type":"function_call",**tool}]},True),
+                     ({"choices":[{"message":{"tool_calls":[{"function":tool}]}}]},False)]:
+        assert registry_call(obj, mode) == {"plan_upgrades":{"budget":12000}}

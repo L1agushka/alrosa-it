@@ -410,6 +410,7 @@ export default function Assistant({ onBudget, handoff, owner, onAuditChanged, cu
         <div ref={bottom}/>
       </div>
       <div className="composer-area">
+        {status?.budget_low&&useRegistryModel&&<p role="status">Осталось не более 20% общего бюджета модели. Анализ без модели доступен в настройках.</p>}
         {error && <div role="alert" className="inline-error"><p>{error}</p>{active && <button onClick={() => open(active)} disabled={busy}>Обновить диалог</button>}</div>}
         {useRegistryModel && status.registry_model_external && <p className="context-note model-disclosure">
           <span className="model-disclosure-full">Запрос и необходимые сведения из учебного реестра передаются внешней модели.</span>

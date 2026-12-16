@@ -9,7 +9,7 @@ const labels = ['Можно переходить', 'Нужна подготов�
 
 const money = value => new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(value);
 
-function specificAction(issue) {
+export function specificAction(issue) {
   const advice=recommendedAction(issue);
   if(issue.type!=='ПО'||!issue.text||issue.text.includes('Список ПО отсутствует'))return advice;
   return issue.text.split(' · ')[0]+' — '+advice.charAt(0).toLowerCase()+advice.slice(1);

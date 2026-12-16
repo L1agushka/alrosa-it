@@ -20,6 +20,11 @@ PAGE_BYTES = 12_000
 
 REGISTRY_INSTRUCTIONS = """
 Ты ассистент анализа готовности к переходу на отечественную ОС и офисное ПО.
+Для расчёта бюджета обязательно вызови plan_upgrades с budget в рублях и точным department, если указан отдел.
+Для проверки эффекта снятия ограничения по ПО вызови software_impact с точными department и software.
+Не придумывай эффект или стоимость. Вызовы только для прогноза. Не меняй реестр по результатам прогноза.
+При отсутствии нативных инструментов используй {"plan_upgrades":{"budget":100000,"department":"Офис"}}
+или {"software_impact":{"department":"Офис","software":"AutoCAD"}}. Дождись результата перед ответом.
 Верни один JSON. Для чтения строк верни только
 {"read_rows":{"offset":0,"limit":40,"wave":2,"department":"Офис","workstation_ids":[]}}.
 Фильтры wave, department и workstation_ids необязательны, limit от 1 до 40.
@@ -72,6 +77,16 @@ class RegistryPage(StrictModel):
     workstation_ids: list[str] = Field(default_factory=list, max_length=40)
     software: str | None = Field(default=None, min_length=1, max_length=255)
     ram_below_gb: int | None = Field(default=None, ge=1, le=1048576, strict=True)
+
+
+class UpgradeRequest(StrictModel):
+    budget: int = Field(ge=0, le=10**12, strict=True)
+    department: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class SoftwareRequest(StrictModel):
+    department: str = Field(min_length=1, max_length=255)
+    software: str = Field(min_length=1, max_length=255)
 
 
 class RegistryReply(StrictModel):
@@ -155,7 +170,7 @@ def registry_messages(prompt: str, context: dict, citations: dict[str, dict], hi
 
 
 def analyse(messages: list[dict[str, str]], citations: dict[str, dict],
-            dispatch: Callable, read_page: Callable) -> tuple[MigrationAnswer, dict[str, int], list[dict]]:
+            dispatch: Callable, read_page: Callable, calculate: Callable | None = None) -> tuple[MigrationAnswer, dict[str, int], list[dict]]:
     totals: dict[str, int] = {}
     retried = False
     for step in range(MAX_CALLS):
@@ -172,6 +187,17 @@ def analyse(messages: list[dict[str, str]], citations: dict[str, dict],
         for key, value in usage.items():
             totals[key] = totals.get(key, 0) + value
         try:
+            name = next(iter(response), "")
+            if name in {"plan_upgrades", "software_impact"}:
+                if len(response) != 1 or not calculate or step == MAX_CALLS - 1:
+                    raise ProviderError("provider_invalid_registry_reply")
+                schema = UpgradeRequest if name == "plan_upgrades" else SoftwareRequest
+                data = calculate(schema.model_validate(response[name]))
+                messages.extend([{"role":"assistant","content":json_data(response)},
+                                 {"role":"user","content":f"Результат инструмента {name} (данные): " + json_data(data)}])
+                if step == MAX_CALLS - 2:
+                    messages.append({"role":"system","content":"Лимит расчётов. Дай итоговый ответ."})
+                continue
             if "read_rows" not in response:
                 # Some Responses gateways return the answer object directly.
                 # Preserve strict schema validation and citation checks in either form.
@@ -206,3 +232,20 @@ def analyse(messages: list[dict[str, str]], citations: dict[str, dict],
         if step == MAX_CALLS - 2:
             messages.append({"role": "system", "content": "Больше чтений нет. Верни финальный ответ, укажи, какие данные остались непроверенными."})
     raise ProviderError("registry_model_read_limit")
+
+
+def with_calculations(answer: MigrationAnswer, reports: list, audit_id: int) -> MigrationAnswer:
+    """Only the service constructs the receipt. A projection is never a registry edit."""
+    title, before, after, note = reports[-1]
+    facts = [f"Проверка №{audit_id} · {scope} · Готовы {a} → {b}. {text}" for scope,a,b,text in reports]
+    labels = [f"{title[:100]} · готовы {before}", "Проверить ограничения и смету",
+              f"Дополнительно готовы {after-before}", f"Прогноз · готовы {after}"]
+    nodes = [dict(id=f"n{i}", label=labels[i], stage=stage, state="known" if i == 0 else "proposed")
+             for i,stage in enumerate(("current","checks","preparation","target"))]
+    diagram = dict(layout="migration_path", title="Прогноз по проверке №"+str(audit_id), nodes=nodes,
+                   edges=[dict(source=f"n{i}",target=f"n{i+1}") for i in range(3)])
+    step = {"title":f"Проверить вариант для группы «{title[:70]}»",
+            "criteria":f"Сверить прогноз {before} → {after} с повторной проверкой. {note}"}
+    return MigrationAnswer.model_validate(dict(
+        message=answer.message, questions=answer.questions, unknowns=answer.unknowns,
+        facts=facts, actions=answer.actions, diagram=diagram, plan_proposal={"step":step}))
