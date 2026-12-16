@@ -3,13 +3,23 @@ import Icon from '../Icon';
 import { request } from './client';
 
 // Lazy source disclosures adapted from Sinoniks workspace/AnswerSources.tsx (b879241).
-function SourceLabel({ icon, title, location }) {
-  return <summary className="source-chip">
-    <Icon name={icon}/>
-    <span className="source-name" title={title}>{title}</span>
-    {location && <small>{location}</small>}
-    <Icon name="chevron" className="source-chevron"/>
+function SourceLabel({ title, description = title }) {
+  const extension = title.match(/\.[a-z0-9]{1,8}$/i)?.[0] || '';
+  return <summary className="source-chip" title={description} aria-label={description}>
+    <Icon name="paperclip"/>
+    <span className="source-name">{title.slice(0, title.length - extension.length)}</span>
+    {extension && <span className="source-extension">{extension}</span>}
   </summary>;
+}
+
+function groupDocuments(sources) {
+  const files = new Map();
+  for (const item of sources ?? []) {
+    const key = JSON.stringify([item.id, item.name, item.digest]);
+    if (!files.has(key)) files.set(key, []);
+    files.get(key).push(item);
+  }
+  return Array.from(files.entries());
 }
 
 export default function TurnSources({ chatId, turn }) {
@@ -32,11 +42,10 @@ export default function TurnSources({ chatId, turn }) {
 
   if (!auditId && !turn.response.facts?.length && !turn.material_sources?.length) return null;
   return <section className="turn-sources" aria-label="Источники ответа">
-  <h3>Источники ответа</h3>
   <div className="source-list">
   {(auditId || turn.response.facts?.length>0) && <details className="answer-source" onToggle={event => setOpen(event.currentTarget.open)}>
-    <SourceLabel icon={auditId ? 'report' : 'chat'} title={auditId ? 'Реестр ответа' : 'Сведения из диалога'}
-      location={auditId ? `Проверка №${auditId}` : undefined}/>
+    <SourceLabel title={auditId ? `Реестр №${auditId}` : 'Из диалога'}
+      description={auditId ? `Реестр ответа · проверка №${auditId}` : 'Сведения из диалога'}/>
     <div className="source-content">
     {open && auditId && <section aria-label="Сохранённая сводка проверки">
       {!source && !error && <p role="status">Загружаем сводку…</p>}
@@ -50,13 +59,19 @@ export default function TurnSources({ chatId, turn }) {
     {turn.response.facts?.length > 0 && <><p>Что ассистент учёл из диалога</p><ul>{turn.response.facts.map((fact,index) => <li key={index}>{fact}</li>)}</ul></>}
     </div>
   </details>}
-  {turn.material_sources?.map((item,index) => <details className="answer-source" key={`${item.id}:${item.line}:${index}`}>
-    <SourceLabel icon="file" title={item.name} location={`Строка ${item.line}`}/>
-    <div className="source-content">
-      <blockquote>{item.excerpt}</blockquote>
-      <small>Версия {item.digest.slice(0,8)}</small>
-    </div>
-  </details>)}
+  {groupDocuments(turn.material_sources).map(([key, fragments]) => (
+    <details className="answer-source" key={key}>
+      <SourceLabel title={fragments[0].name}/>
+      <div className="source-content">
+        {fragments.map((item, index) => (
+          <blockquote key={index}>
+            <small>Строка {item.line} · версия {item.digest.slice(0,8)}</small>
+            <span>{item.excerpt}</span>
+          </blockquote>
+        ))}
+      </div>
+    </details>
+  ))}
   </div>
   </section>;
 }

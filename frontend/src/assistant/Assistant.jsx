@@ -325,7 +325,6 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
               {turn.response.message.split(/\n{2,}/).map((paragraph, index) =>
                 <p key={index} style={{'--answer-delay': `${Math.min(index, 4) * 55}ms`}}>{paragraph}</p>)}
             </div>
-            <TurnSources chatId={active} turn={turn}/>
             {turn.response.diagram && <section className="chat-diagram-card" id={`chat-diagram-${turn.id}`} aria-label={`Схема миграции, версия ${diagramVersions.get(turn.id)}`}>
               <div className="chat-diagram-header">
                 <div><span className="chat-diagram-version">Версия {diagramVersions.get(turn.id)}</span><h3>{turn.response.diagram.title}</h3></div>
@@ -354,6 +353,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
             {turn.response.plan_proposal && <PlanProposal chatId={active} turnId={turn.id} canEdit={canEdit}
               onSaved={() => { setPlanRefresh(n => n + 1); setSideView('plan'); setPlanView('steps'); }}/>}
             {turn.condition_suggestions && turn.base_audit_id===attachedAudit && <button className="ghost-btn" type="button" onClick={()=>{setTransferTurn(turn);setSideView('plan');setPlanView('steps');toggleResults(true);}}>Перенести уточнения в план</button>}
+            <TurnSources chatId={active} turn={turn}/>
           </article>}
           {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt)} disabled={busy}>Повторить запрос</button></div>}
         </div>)}
