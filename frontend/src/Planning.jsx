@@ -7,9 +7,15 @@ const labels = ['Можно переходить', 'Нужна подготов�
 
 const money = value => new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(value);
 
+function specificAction(issue) {
+  const advice=recommendedAction(issue);
+  if(issue.type!=='ПО'||!issue.text||issue.text.includes('Список ПО отсутствует'))return advice;
+  return issue.text.split(' · ')[0]+' — '+advice.charAt(0).toLowerCase()+advice.slice(1);
+}
+
 function reasons(rows) {
   const counts = new Map();
-  for (const row of rows) for (const action of new Set(row.blockers.map(recommendedAction))) {
+  for (const row of rows) for (const action of new Set(row.blockers.map(specificAction))) {
     counts.set(action,(counts.get(action)||0)+1);
   }
   return [...counts].sort((a,b)=>b[1]-a[1]);
@@ -106,7 +112,7 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
         <label>Увеличить ОЗУ до, ГБ<input type="number" min="1" max="1048576" placeholder="Без изменений" {...field('ram')}/></label>
         <label>Минимум ОЗУ по правилам, ГБ<input type="number" min="1" max="1048576" placeholder="Только для прогноза" {...field('minimum_ram')}/></label>
         <label>Заменить программу<select {...field('software')}><option value="">Без замены</option>{apps.map(a=><option key={a}>{a}</option>)}</select></label>
-        <label>Новая программа<input required={!!form.software} disabled={!form.software} maxLength={255} {...field('replacement')}/></label>
+        <label>Новая программа<input placeholder={form.software?"Название аналога":"Выберите программу"} required={!!form.software} disabled={!form.software} maxLength={255} {...field('replacement')}/></label>
         <label>Расходы на один изменённый ПК, ₽<input type="number" min="0" step="0.01" placeholder="Не указаны" value={price} onChange={e=>setPrice(e.target.value)}/></label>
       </fieldset>
       <button className="primary-btn" disabled={busy||!!saved||!(form.software||form.ram||form.minimum_ram)}>{busy?'Пересчитываем…':'Рассчитать сценарий'}</button>
@@ -117,7 +123,7 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
         <span>{v.label}</span><span>Готовы {v.data.before[0]} → {v.data.after[0]}</span>
         <span>{v.data.changes.length} ПК с изменениями {v.price&&!v.form.minimum_ram?' · '+money(v.price*v.data.changes.length)+' ₽':''}</span></button>)}
     </section>}
-    {preview && <section aria-live="polite"><h3>В первую волну добавится ПК — {newlyReady}</h3>
+    {preview && <section aria-live="polite"><h3>Новых мест в первой волне — {newlyReady}</h3>
       <p>Изменения затронут {preview.changes.length} из {rows.length} ПК.{price&&!form.minimum_ram&&' Оценка расходов — '+money(price*preview.changes.length)+' ₽.'}</p>
       <div className="scenario-stats">{preview.before.map((n,i)=><span key={i}>{labels[i]} <strong>{n} → {preview.after[i]}</strong></span>)}</div>
       <details><summary>Изменения и оставшиеся ограничения</summary>
@@ -138,7 +144,7 @@ export function Preparation({rows,audit,owner}) {
   const tasks=useMemo(()=>{
     const groups=new Map();
     for(const row of rows)for(const issue of row.blockers){
-      const action=recommendedAction(issue);
+      const action=specificAction(issue);
       const name=JSON.stringify([row.department,action]);
       if(!groups.has(name))groups.set(name,{name,dept:row.department,action,ids:new Set()});
       groups.get(name).ids.add(row.id);
@@ -151,13 +157,25 @@ export function Preparation({rows,audit,owner}) {
     setPlan(next);
     try{sessionStorage.setItem(key,JSON.stringify(next));}catch{setWarning('Не удалось сохранить черновик. Скачайте план перед выходом.');}
   }
+  function saveCalendar(){
+    const escape=text=>text.replaceAll('\\','\\\\').replaceAll(';','\\;').replaceAll(',','\\,').replace(/\r?\n/g,'\\n');
+    const stamp=new Date().toISOString().replaceAll(/[-:]/g,'').split('.')[0]+'Z';
+    const events=tasks.flatMap((task,index)=>{
+      const entry=plan[task.name];
+      if(!entry?.date)return [];
+      return ['BEGIN:VEVENT','UID:desk-'+owner+'-'+audit.id+'-'+index+'@migration-desk','DTSTAMP:'+stamp,
+        'DTSTART;VALUE=DATE:'+entry.date.replaceAll('-',''),'SUMMARY:'+escape(task.dept+' · '+task.action),
+        'DESCRIPTION:'+escape([entry.owner,entry.status,entry.criteria,...task.ids].filter(Boolean).join(' · ')),'END:VEVENT'];
+    });
+    download('plan-'+audit.id+'.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Migration Desk//Plan//RU',...events,'END:VCALENDAR',''].join('\r\n'),'text/calendar;charset=utf-8');
+  }
   function save(){
     download('plan-'+audit.id+'.txt',['План подготовки · проверка №'+audit.id,...ordered.map(t=>[t.dept,t.action,
       plan[t.name]?.owner||'Назначить ответственного',plan[t.name]?.date||'Без срока',plan[t.name]?.criteria||'Замечание снято при повторной проверке',plan[t.name]?.status||'К выполнению',
       [...t.ids].join(', ')].join(' · '))].join('\n'),'text/plain;charset=utf-8');
   }
   return <section className="preparation">
-    <div className="planning-tools"><h2>План подготовки · №{audit.id}</h2><button className="ghost-btn" aria-pressed={calendar} onClick={()=>setCalendar(!calendar)}>{calendar?"По числу ПК":"По срокам"}</button><button className="ghost-btn" onClick={save}>Скачать план</button></div>
+    <div className="planning-tools"><h2>Задачи по проверке №{audit.id}</h2><button className="ghost-btn" aria-pressed={calendar} onClick={()=>setCalendar(!calendar)}>{calendar?"По числу ПК":"По срокам"}</button>{ordered.some(t=>plan[t.name]?.date)&&<button className="ghost-btn" onClick={saveCalendar}>В календарь · ICS</button>}<button className="ghost-btn" onClick={save}>Скачать план</button></div>
     <p>Черновик хранится в этой вкладке. После работ повторите проверку и сравните результаты в обзоре. Отметки не меняют волны.</p>
     {warning&&<p role="alert">{warning}</p>}
     {!tasks.length&&<p>Замечаний нет. Подтвердите рабочие сценарии с сотрудниками.</p>}

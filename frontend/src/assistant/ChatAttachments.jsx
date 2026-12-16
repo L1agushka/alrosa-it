@@ -93,7 +93,7 @@ export function AttachmentDialog({ chatId, files, onSelect, onFiles, onClose, au
             const selected = files.some(f => f.id === item.id);
             return <button type="button" key={item.id} aria-pressed={selected} disabled={!selected && files.length >= 5}
               onClick={() => onSelect(selected ? files.filter(f => f.id !== item.id) : [...files, item])}>
-              <Icon name={selected ? 'check' : 'file'}/><span>{item.name}</span><small title={item.digest}>{item.created_at ? (library.find(row=>row.name===item.name)?.id===item.id?'Текущая · ':'')+new Date(item.created_at.replace(/([0-9])$/, '$1Z')).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}) : 'Общий'}</small>
+              <Icon name={selected ? 'check' : 'file'}/><span>{item.name}</span><small title={item.digest}>{item.created_at&&"v"+(library.filter(x=>x.name===item.name).reverse().findIndex(x=>x.id===item.id)+1)+" · "}{item.created_at ? (library.find(row=>row.name===item.name)?.id===item.id?'Текущая · ':'')+new Date(item.created_at.replace(/([0-9])$/, '$1Z')).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}) : 'Общий'}</small>
             </button>;
           })}
         </div>

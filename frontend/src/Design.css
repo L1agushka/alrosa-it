@@ -674,3 +674,9 @@ textarea { resize:vertical; }
 .file-dialog-body details { overflow-wrap:anywhere; }
 .file-dialog-body details summary { cursor:pointer; min-height:40px; padding-block:8px; }
 .nav-entry .nav-item.active { background:var(--panel-2); color:var(--text); }
+
+.app .scenario .primary-btn,.app .workstation-edit .primary-btn { color:var(--accent-ink); }
+@media(min-width:1100px) {
+  .scenario-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+.wave-advice { overflow-wrap:anywhere; }
