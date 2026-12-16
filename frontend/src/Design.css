@@ -475,6 +475,7 @@ textarea { resize:vertical; }
 .source-content ul { padding-inline-start:20px; }
 .source-content section { display:grid; gap:8px; }
 .source-content blockquote { padding:12px 16px; border-radius:8px; background:var(--panel); white-space:pre-wrap; }
+.source-content blockquote > .text-button { display:block; margin-top:8px; }
 .source-content small { display:block; color:var(--muted); font-size:13px; margin-bottom:4px; }
 @media(pointer:coarse) { .answer-source .source-chip { min-height:44px; padding-block:12px; } }
 .materials-panel form button { margin-top:12px; }

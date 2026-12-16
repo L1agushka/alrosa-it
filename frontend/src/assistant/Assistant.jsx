@@ -413,7 +413,7 @@ export default function Assistant({ handoff, owner, onAuditChanged, currentSessi
           <span className="model-disclosure-short">Запрос и данные проверки передаются внешней модели.</span>
         </p>}
         {!useRegistryModel && status?.mode === 'offline' && <p className="context-note model-disclosure">
-          {status.privacy_mode?'Модели отключены. Поиск по документам работает внутри системы.':status.registry_model_available ? 'Чтобы задать вопрос модели, разрешите анализ реестра в настройках.' : 'Сейчас доступны поиск по материалам и команды для правок реестра.'}
+          {status.privacy_mode?'Внешняя модель отключена. Поиск по смыслу работает на сервере проекта.':status.registry_model_available ? 'Чтобы задать вопрос модели, разрешите анализ реестра в настройках.' : 'Сейчас доступны поиск по материалам и команды для правок реестра.'}
         </p>}
         {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
         {materialsOpen && <AttachmentDialog chatId={active} files={documents} onSelect={setDocuments}
