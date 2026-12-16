@@ -416,7 +416,7 @@ export default function Assistant({ handoff, owner, onAuditChanged, currentSessi
           {status.privacy_mode?'Внешняя модель отключена. Поиск по смыслу работает на сервере проекта.':status.registry_model_available ? 'Чтобы задать вопрос модели, разрешите анализ реестра в настройках.' : 'Сейчас доступны поиск по материалам и команды для правок реестра.'}
         </p>}
         {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
-        {materialsOpen && <AttachmentDialog chatId={active} files={documents} onSelect={setDocuments}
+        {materialsOpen && <AttachmentDialog privateMode={status?.privacy_mode} chatId={active} files={documents} onSelect={setDocuments}
           onFiles={stageFiles} onClose={() => setMaterialsOpen(false)} audit={attachedAudit}>
           <div className="audit-attachment">
           {auditSessions.length>0&&<details className="audit-picker">

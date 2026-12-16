@@ -44,7 +44,7 @@ function Comparison({files,chatId}) {
       </div>}
       <p>Показаны строки, которые встречаются только в одном файле. Порядок строк и число повторов не учитываются.</p>
       {comparison.diff.map((changes,i)=><details key={files[i].id} open>
-        <summary>{files[i].name} · {files[i].digest.slice(0,8)} · {materialDate(files[i].created_at)} · {changes.length} строк</summary>
+        <summary>{files[i].name} · {files[i].digest.slice(0,8)} · {materialDate(files[i].created_at)} · Отличий — {changes.length}</summary>
         {changes.slice(0,50).map(row=><p key={row.n}>{row.n} · {row.value}</p>)}
         {changes.length>50&&<p>Показаны первые 50 отличий.</p>}
       </details>)}
@@ -52,7 +52,7 @@ function Comparison({files,chatId}) {
   </section>;
 }
 
-export function AttachmentDialog({ chatId, files, onSelect, onFiles, onClose, audit, children }) {
+export function AttachmentDialog({ privateMode, chatId, files, onSelect, onFiles, onClose, audit, children }) {
   const modal = useRef(null);
   const [scope,setScope]=useState('');
   const [search, setSearch] = useState('');
@@ -87,7 +87,7 @@ export function AttachmentDialog({ chatId, files, onSelect, onFiles, onClose, au
       <section aria-label="Реестр"><h3>{audit ? `Реестр №${audit}` : 'Реестр'}</h3>{children}</section>
       <section aria-label="База знаний">
         <h3>База знаний чата</h3>
-        <p>Без выбора используются последние версии. Найденные фрагменты могут передаваться модели.</p>
+        <p>Без выбора используются последние версии. {privateMode?'Поиск выполняется на сервере проекта. Внешняя модель отключена.':'При обращении к модели ей могут передаваться найденные фрагменты.'}</p>
         {error && <p role="alert">{error}</p>}
         {!library && !error && <p role="status">Загружаем список…</p>}
         {!!library?.length && <input type="search" placeholder="Поиск по названию" aria-label="Поиск по названию" value={search} onChange={e => setSearch(e.target.value)}/>}
