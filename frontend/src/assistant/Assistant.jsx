@@ -388,6 +388,9 @@ export default function Assistant({ onBudget, handoff, owner, onAuditChanged, cu
                 </label>}
               </div>
             </section>}
+            {turn.response.plan_proposal&&turn.response.facts?.length>0&&<div className="answer-actions">
+              <h3>Данные для решения</h3>{turn.response.facts.map((fact,i)=><p key={i}>{fact}</p>)}
+            </div>}
             {turn.response.actions.length > 0 && <div className="answer-actions"><h3>Следующие действия</h3><ul>{turn.response.actions.map((action, index) => <li key={index}>{action}</li>)}</ul></div>}
             {turn.response.unknowns.length > 0 && <details className="unknown-details"><summary>Что ещё нужно выяснить · {turn.response.unknowns.length}</summary><ul>{turn.response.unknowns.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
             {(turn.response.changes?.length > 0 || turn.response.additions?.length > 0 || turn.response.blocker_proposal) && <ChangeProposal chatId={active} turn={turn} canEdit={canEdit || showcase} onApplied={applied}/>}

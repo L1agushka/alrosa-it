@@ -74,7 +74,7 @@ export function DecisionSummary({audit,rows,onPlan,onUpgrade,onAsk,onPick,editab
   return <section className="decision-summary">
     <div className="decision-links">
       <button className="text-button" onClick={onPlan}>{plan||'План подготовки'}<Icon name="arrow"/></button>
-      {editable&&hardware.length>0&&<button className="text-button" onClick={onUpgrade}>Обновить оборудование · {hardware.length} ПК<Icon name="arrow"/></button>}
+      {editable&&hardware.length>0&&<button className="text-button" onClick={onUpgrade}>Оценить модернизацию · {hardware.length} ПК<Icon name="arrow"/></button>}
     </div>
     {selected&&<div className="decision-software">
       <label>Какие программы задерживают переход
@@ -84,8 +84,8 @@ export function DecisionSummary({audit,rows,onPlan,onUpgrade,onAsk,onPick,editab
       </label>
       <div>
         {editable&&<strong role="status">{!current?'Считаем эффект…':current.error||
-          (current.gain?'Первая волна вырастет на '+current.gain+' ПК':'Одной проверки ПО недостаточно для роста первой волны')}</strong>}
-        <p>{selected.unknown?'Совместимость неизвестна. ':''}Прогноз предполагает совместимость выбранной версии. Другие требования остаются в силе.</p>
+          (current.gain?'Прогноз для первой волны · +'+current.gain+' ПК':'Дополнительных готовых ПК нет')}</strong>}
+        <p>{selected.unknown?'Совместимость неизвестна. ':''}Если выбранная программа совместима, остальные требования по-прежнему действуют.</p>
         <details><summary>Основание и рабочие места</summary>
           <p>Проверка №{audit.id} · {selected.department}</p>
           {[...selected.reasons].map(text=><p key={text}>{text}</p>)}

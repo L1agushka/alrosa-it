@@ -11,7 +11,8 @@ RUN npm ci
 COPY . .
 ARG VITE_SHOWCASE_LOGIN_REQUIRED=false
 # Собираем оптимизированный production-бандл в папку /app/dist
-RUN npm test && npm run build
+# Vite preserves permissions from public/. Only normalize generated web assets.
+RUN npm test && npm run build && chmod -R a+rX /app/dist
 
 # --- STAGE 2: Финальный легковесный runtime-образ ---
 FROM nginx:1.25-alpine
