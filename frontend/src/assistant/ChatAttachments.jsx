@@ -16,8 +16,38 @@ export function AttachmentTray({ files, remove, busy, progress }) {
   </div>;
 }
 
+function Comparison({files,chatId}) {
+  const [comparison,setComparison]=useState(null);
+  async function compare(){
+    setComparison({loading:true});
+    try{
+      const documents=await Promise.all(files.map(item=>request('/conversations/'+chatId+'/materials/'+item.id)));
+      if(documents.some((d,i)=>d.digest!==files[i].digest))throw Error('Версия изменилась. Выберите документы ещё раз.');
+      const lines=documents.map(d=>d.text.split(/\r?\n/).map(s=>s.trim()));
+      const diff=lines.map((list,i)=>{
+        const other=new Set(lines[1-i]);
+        return list.map((value,index)=>({value,n:index+1})).filter(x=>x.value&&!other.has(x.value));
+      });
+      setComparison({diff});
+    }catch(e){setComparison({error:e.message});}
+  }
+  return <section>
+    <button type="button" className="text-button" disabled={comparison?.loading} onClick={compare}>Сравнить текст без модели</button>
+    {comparison?.error&&<p role="alert">{comparison.error}</p>}
+    {comparison?.diff&&<>
+      <p>Строки, которые есть только в одной версии. Перестановки и повторы не учитываются.</p>
+      {comparison.diff.map((changes,i)=><details key={files[i].id} open>
+        <summary>{files[i].name} · {files[i].digest.slice(0,8)} · {changes.length} строк</summary>
+        {changes.slice(0,50).map(row=><p key={row.n}>{row.n} · {row.value}</p>)}
+        {changes.length>50&&<p>Показаны первые 50 отличий.</p>}
+      </details>)}
+    </>}
+  </section>;
+}
+
 export function AttachmentDialog({ chatId, files, onSelect, onFiles, onClose, audit, children }) {
   const modal = useRef(null);
+  const [scope,setScope]=useState('');
   const [search, setSearch] = useState('');
   const [library, setLibrary] = useState(null);
   const [error, setError] = useState('');
@@ -30,7 +60,7 @@ export function AttachmentDialog({ chatId, files, onSelect, onFiles, onClose, au
       .catch(err => { if (!controller.signal.aborted) setError(err.message); });
     return () => { controller.abort(); dialog.close(); };
   }, [chatId]);
-  const rows = library?.filter(row => row.name.toLowerCase().includes(search.toLowerCase().trim()));
+  const rows = library?.filter(row => (!scope||(scope==='chat')===Boolean(row.created_at)) && row.name.toLowerCase().includes(search.toLowerCase().trim()));
   return <dialog ref={modal} className="file-dialog" aria-labelledby="file-dialog-title"
     onCancel={onClose} onClick={e => { if(e.target === modal.current) onClose(); }}>
     <div className="file-dialog-body">
@@ -46,21 +76,24 @@ export function AttachmentDialog({ chatId, files, onSelect, onFiles, onClose, au
           if (next.length) { onFiles(next); onClose(); }
         }}/>
       </label>
-      <p>До 5 файлов по 900 КБ. PDF с текстом, DOCX, TXT и MD. До 128 КБ текста на файл. Документы сохраняются в чате при отправке.</p>
+      <p>До 5 файлов PDF, DOCX, TXT или MD по 900 КБ. До 128 КБ текста на файл. Сканы без текста не поддерживаются.</p>
       <section aria-label="Реестр"><h3>{audit ? `Реестр №${audit}` : 'Реестр'}</h3>{children}</section>
       <section aria-label="База знаний">
         <h3>База знаний чата</h3>
-        <p>По умолчанию поиск идёт по последним версиям. Выберите файлы, чтобы сузить поиск. В онлайн-режиме найденные фрагменты могут попасть в запрос к модели.</p>
+        <p>Без выбора используются последние версии. Найденные фрагменты могут передаваться модели.</p>
         {error && <p role="alert">{error}</p>}
         {!library && !error && <p role="status">Загружаем список…</p>}
         {!!library?.length && <input type="search" placeholder="Поиск по названию" aria-label="Поиск по названию" value={search} onChange={e => setSearch(e.target.value)}/>}
         {rows?.length === 0 && <p>{library.length ? 'Совпадений нет' : 'Здесь появятся отправленные документы.'}</p>}
+        {!!library?.length&&<div className="answer-tools">{[['','Все'],['base','Общие'],['chat','В чате']].map(([value,label])=>
+          <button type="button" className="text-button" aria-pressed={scope===value} key={value} onClick={()=>setScope(value)}>{label}</button>)}</div>}
+        {chatId&&files.length===2&&files.every(f=>f.id)&&<Comparison key={files.map(f=>f.id).join(':')} files={files} chatId={chatId}/>}
         <div className="file-library">
           {rows?.map(item => {
             const selected = files.some(f => f.id === item.id);
             return <button type="button" key={item.id} aria-pressed={selected} disabled={!selected && files.length >= 5}
               onClick={() => onSelect(selected ? files.filter(f => f.id !== item.id) : [...files, item])}>
-              <Icon name={selected ? 'check' : 'file'}/><span>{item.name}</span><small>{item.digest.slice(0,8)}</small>
+              <Icon name={selected ? 'check' : 'file'}/><span>{item.name}</span><small title={item.digest}>{item.created_at ? (library.find(row=>row.name===item.name)?.id===item.id?'Текущая · ':'')+new Date(item.created_at.replace(/([0-9])$/, '$1Z')).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}) : 'Общий'}</small>
             </button>;
           })}
         </div>

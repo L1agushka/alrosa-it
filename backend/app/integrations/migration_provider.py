@@ -10,6 +10,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from typing import Any
 import httpx
+from .turn_stream import draft, publish, sink
 from ..core.config import settings
 from ..schemas.assistant import MigrationAnswer
 
@@ -227,6 +228,37 @@ def decode_registry_reply(text: str) -> dict:
         return request
 
 
+def read_events(response: httpx.Response) -> dict:
+    size = 0
+    pending = b""
+    text = previous = ""
+    checkpoint = 0
+    for chunk in response.iter_bytes():
+        size += len(chunk)
+        if size > MAX_RESPONSE_BYTES:
+            raise ProviderError("provider_invalid_response")
+        pending += chunk
+        while b"\n" in pending:
+            line, pending = pending.split(b"\n", 1)
+            if not line.startswith(b"data:"):
+                continue
+            event = json.loads(line[5:])
+            if event.get("type") == "response.completed":
+                return event["response"]
+            if event.get("type") == "response.output_text.delta":
+                text += event["delta"]
+                if len(text) > RAG_RESPONSE_MAX_CHARS:
+                    raise ProviderError("provider_invalid_response")
+                if len(text) - checkpoint > 24:
+                    checkpoint = len(text)
+                    partial = draft(text)
+                    if partial and partial != previous:
+                        previous = partial
+                        if not publish(draft=partial):
+                            raise ProviderError("request_cancelled")
+    raise ProviderError("provider_invalid_response")
+
+
 def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeout: int,
                   registry_tools: bool = False) -> tuple[dict, dict[str, int]]:
     if endpoint is None:
@@ -245,6 +277,8 @@ def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeo
                    "response_format": {"type": "json_object"}, "reasoning": {"effort": "low"}}
         if cloud:
             payload["provider"] = {"only": ["openai"], "allow_fallbacks": False}
+    if responses_api and registry_tools and sink.get() is not None:
+        payload["stream"] = True
     proxy = (settings.assistant_cloud_proxy or None) if cloud else None
     try:
         with httpx.Client(timeout=httpx.Timeout(timeout, connect=min(10, timeout)),
@@ -261,7 +295,10 @@ def complete_json(messages: list[dict[str, str]], endpoint: str | None, *, timeo
                         429: "provider_rate_limited",
                     }.get(response.status_code, "provider_unavailable")
                     raise ProviderError(code)
-                payload = decode_model_json(bounded_response_body(response).decode("utf-8"))
+                if payload.get("stream") and "text/event-stream" in response.headers.get("content-type", ""):
+                    payload = read_events(response)
+                else:
+                    payload = decode_model_json(bounded_response_body(response).decode("utf-8"))
         content = responses_text(payload) if responses_api else payload["choices"][0]["message"]["content"]
         if not isinstance(content, str):
             raise ProviderError("provider_invalid_response")

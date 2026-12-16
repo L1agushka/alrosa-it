@@ -1,3 +1,4 @@
+import { Waves, WaveActions, Scenarios, Preparation } from "./Planning";
 import PrivacySettings from "./PrivacySettings.jsx";
 import { clearClarificationDrafts } from "./assistant/clarificationDraft";
 import { clearPlanDrafts } from "./assistant/planDraft";
@@ -28,12 +29,14 @@ const navigation = [
  { id: "assistant", icon: "chat", title: "Ассистент миграции" },
  { id: "dashboard", icon: "overview", title: "Обзор готовности" },
  { id: "workstations", icon: "workstations", title: "Рабочие места" },
- { id: "criteria", icon: "criteria", title: "Критерии групп" },
  { id: "waves", icon: "waves", title: "Волны перехода" },
+ { id: "scenario", icon: "ml", title: "Сценарии" },
+ { id: "preparation", icon: "report", title: "План подготовки" },
  { id: "report", icon: "report", title: "Отчёт" },
+ { id: "criteria", icon: "criteria", title: "Критерии групп" },
  { id: "nlp-rules", icon: "rules", title: "Правила ПО" },
  { id: "builder", icon: "builder", title: "Конфигуратор ПК" },
- { id: "ml", icon: "ml", title: "Исследование ML" },
+ { id: "ml", icon: "ml", title: "Прогноз рисков" },
  { id: "settings", icon: "criteria", title: "Настройки" },
  { id: "admin", icon: "admin", title: "Управление" },
 ];
@@ -302,6 +305,19 @@ function Workspace({ token, onLogout }) {
     const [assistantNavCollapsed, setAssistantNavCollapsed] = useState(false);
     const [dataLoading, setDataLoading] = useState(true);
     const [uploading, setUploading] = useState(false);
+    const [toolsOpen,setToolsOpen]=useState(null);
+    const [handoff,setHandoff] = useState(null);
+    function askAssistant(row) {
+        const prompt = row ? `Почему у ${row.id} статус «${row.status}»? Что проверить перед переходом?` :
+            ({waves:'Как увеличить первую волну? Какие ограничения стоит устранить в первую очередь?',
+              report:'Подготовь краткую сводку по волнам и приоритетным действиям для руководителя.',
+              dashboard:'Что сильнее всего задерживает переход и в каких подразделениях?',
+              preparation:'Предложи план устранения блокировок по подразделениям.',
+              criteria:'Какие требования мешают переходу по подразделениям?',
+              ml:'Какие рабочие места требуют дополнительной проверки по данным аудита?'})[page] || '';
+        setSelected(null);
+        setHandoff({prompt, id:activeAudit?.shared ? null : currentSessionId, shared:activeAudit?.shared});
+    }
     const [stationFilter, setStationFilter] = useState({});
 
     useEffect(() => () => selectingAudit.current?.abort(), []);
@@ -649,11 +665,11 @@ function Workspace({ token, onLogout }) {
     };
 
     /* ─────────── экспорт / scan ─────────── */
-    const exportReport = () =>
+    const exportReport = (items=rows, wave) =>
         download(
-            "otchet-migracii.csv",
+            wave ? "wave-"+wave+".csv" : "otchet-migracii.csv",
             "audit_id;rules_version;target_os;id;user;department;status;wave;blockers\n" +
-            rows
+            items
                 .map((r) =>
                     [
                         activeAudit?.id, activeAudit?.version, r.targetOs || activeAudit?.target, r.id, r.user, r.department, r.status, r.wave,
@@ -668,6 +684,7 @@ function Workspace({ token, onLogout }) {
         );
 
 
+    const assistantView = me && <Assistant handoff={handoff} owner={me.id} showcase={me.showcase} onPrivacySettings={()=>{setHandoff(null);setPage("settings");}} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); await loadPolicies(); }} currentSessionId={activeAudit?.shared ? null : currentSessionId} auditSessions={auditSessions.filter(item => !item.is_shared)} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>;
     const isAdmin = me?.role === "admin"; // 🆕 Отдельный флаг для админа
 
     return (
@@ -699,15 +716,19 @@ function Workspace({ token, onLogout }) {
                 <button className="mode-switch" onClick={() => { setEntered(false); setNavOpen(false); }}>Выбрать режим<Icon name="arrow"/></button>
                 <nav className="navigation" aria-label="Разделы сервиса">
                     {navigation.filter(i => i.id !== "admin" || isAdmin).map((i) => (
+                      <div key={i.id} className="nav-entry">
+                        {i.id==="builder" && <button className="nav-item nav-start" aria-expanded={(toolsOpen??["builder","ml"].includes(page))}
+                          onClick={()=>setToolsOpen(!(toolsOpen??["builder","ml"].includes(page)))}><Icon name="builder" className="nav-icon"/>Инструменты<Icon name="chevron" className="nav-icon"/></button>}
+                        {(!["builder","ml"].includes(i.id)||(toolsOpen??["builder","ml"].includes(page)))&&
                         <button
-                            key={i.id}
                             aria-current={page === i.id ? "page" : undefined}
-                            className={`nav-item ${page === i.id ? "active" : ""}`}
-                            onClick={() => { if (i.id === "workstations") setStationFilter({}); setPage(i.id); setNavOpen(false); }}
+                            className={`nav-item ${["waves","criteria","settings"].includes(i.id)?"nav-start":""} ${page === i.id ? "active" : ""}`}
+                            onClick={() => { setHandoff(null); if (i.id === "workstations") setStationFilter({}); setPage(i.id); setNavOpen(false); }}
                         >
                             <Icon name={i.icon} className="nav-icon"/>
                             <span>{i.title}</span>
-                        </button>
+                        </button>}
+                      </div>
                     ))}
                 </nav>
                 <div className="user-card">
@@ -750,7 +771,7 @@ function Workspace({ token, onLogout }) {
                     <h1 key={page}>
                         {navigation.find((i) => i.id === page)?.title || "Панель"}
                     </h1>
-                    <div className="topbar-actions">{page === "assistant" ? <button className="ghost-btn" onClick={() => setPage("dashboard")}>Самостоятельный анализ<Icon name="arrow"/></button> : <button className="ghost-btn" onClick={() => setPage("assistant")}>Спросить ассистента<Icon name="chat"/></button>}</div>
+                    <div className="topbar-actions">{page === "assistant" ? <button className="ghost-btn" onClick={() => setPage("dashboard")}>Самостоятельный анализ<Icon name="arrow"/></button> : <button className="ghost-btn" onClick={() => askAssistant()}>Спросить ассистента<Icon name="chat"/></button>}</div>
                 </header>
 
                 <div className="page" key={page}>
@@ -777,13 +798,13 @@ function Workspace({ token, onLogout }) {
                         <button className="ghost-btn" onClick={() => selectAudit(auditNotice.id)}>Открыть проверку</button>
                     </div>}
                     {error && <div className="error" role="alert">{error}</div>}
-                    {page === "assistant" && me && <Assistant owner={me.id} showcase={me.showcase} onPrivacySettings={() => setPage("settings")} onAuditChanged={async id => { await selectAudit(id); await refreshAuditHistory(); await loadPolicies(); }} currentSessionId={activeAudit?.shared ? null : currentSessionId} auditSessions={auditSessions.filter(item => !item.is_shared)} onUpload={uploadFile} uploading={uploading} canEdit={canEdit}/>}
-                    {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={department => { setStationFilter({department}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
+                    {page === "assistant" && me && assistantView}
+                    {page === "dashboard" && <Overview rows={rows} blockers={blockers} audit={activeAudit} history={auditSessions} rechecking={rechecking} onRecheck={recheckAudit} onSelectAudit={selectAudit} loading={dataLoading} scanKey={scanKey} onPick={setSelected} canEdit={canEdit} onUpload={upload} onCriteria={() => setPage("criteria")} onReport={() => setPage("report")} onDepartment={(department,status) => { setStationFilter({department,status}); setPage("workstations"); }} onReason={reason => { setStationFilter({reason}); setPage("workstations"); }}/>}
 
                     {page === "workstations" && (
                         <Workstations
                             key={JSON.stringify(stationFilter)}
-                            initialDepartment={stationFilter.department}
+                            initialStatus={stationFilter.status} initialDepartment={stationFilter.department}
                             initialReason={stationFilter.reason}
                             rows={rows}
                             onPick={setSelected}
@@ -834,43 +855,14 @@ function Workspace({ token, onLogout }) {
                         </section></div>
                     )}
 
-                    {page === "waves" && (
-                        <section className="wave-cols">
-                            {waves.filter(([wave, stations]) => wave !== "—" || stations.length > 0).map(([w, list], i) => (
-                                <div className="panel" key={w} style={{ "--i": i }}>
-                                    <div className="panel-header">
-                                        <div>
-                                            <h3>{w === "—" ? "Не определено" : w}</h3>
-                                            <p>{list.length} рабочих мест</p>
-                                        </div>
-                                    </div>
-                                    <div className="chips">
-                                        {list.slice(0, 36).map((r, k) => (
-                                            <button
-                                                type="button"
-                                                key={r.id}
-                                                className={`mini ${
-                                                    r.status === "Готов"
-                                                        ? "ok"
-                                                        : r.status === "Частично"
-                                                            ? "warn"
-                                                            : "bad"
-                                                }`}
-                                                style={{ "--k": k }}
-                                                onClick={() => setSelected(r)}
-                                            >
-                                                {r.id}
-                                            </button>
-                                        ))}
-                                        {list.length > 36 && (
-                                            <span className="more">+{list.length - 36}</span>
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
-                        </section>
-                    )}
-
+                    {page === "waves" && <Waves key={currentSessionId} waves={waves} onPick={setSelected} exportReport={exportReport} onPlan={()=>setPage("preparation")}/>}
+                    {["scenario","preparation"].includes(page) && (!activeAudit ?
+                      <p>Выберите проверку в обзоре или загрузите реестр в рабочих местах.</p> :
+                      page==="preparation" ? <Preparation key={activeAudit.id} owner={me.id} audit={activeAudit} rows={rows}/> :
+                      activeAudit.shared || !canEdit ? <p>Сценарии доступны для собственного реестра с правом изменения.</p> :
+                      <Scenarios key={activeAudit.id} audit={activeAudit} rows={rows} onPick={setSelected} onSaved={async id=>{
+                        await refreshAuditHistory(); if(await selectAudit(id))setPage("dashboard");
+                      }}/>)}
                     {page === "report" && (
                         <>
                             <Panel
@@ -879,7 +871,7 @@ function Workspace({ token, onLogout }) {
                                 hint={activeAudit ? `Сохранённая проверка №${activeAudit.id} · ОС по умолчанию: ${activeAudit.target}` : "Загрузите реестр, чтобы сформировать отчёт"}
                                 action={
                                     <div className="tools">
-                                        <button className="ghost-btn" disabled={!activeAudit} onClick={exportReport}>
+                                        <button className="ghost-btn" disabled={!activeAudit} onClick={()=>exportReport()}>
                                             Скачать CSV
                                         </button>
                                         <button
@@ -910,21 +902,8 @@ function Workspace({ token, onLogout }) {
                             {activeAudit?.shared && <p className="muted">К этой проверке открыт доступ для просмотра.</p>}
                             {activeAudit && !activeAudit.shared && canShareAudits && <AuditAccess key={activeAudit.id} auditId={activeAudit.id} />}
                             <Panel title="Что сделать">
-                                <ol className="recs">
-                                    <li>
-                                        <strong>Волна 1 ({waves[0][1].length} мест).</strong>{" "}
-                                        По сохранённой проверке эти места входят в первую очередь. Подтвердите рабочие сценарии перед переходом.
-                                    </li>
-                                    {blockers.map(([t, v]) => (
-                                        <li key={t}>
-                                            <strong>{t}: {v.count} мест.</strong> {v.fix}.
-                                        </li>
-                                    ))}
-                                    <li>
-                                        <strong>Волна 3 ({waves[2][1].length} мест).</strong>{" "}
-                                        Сначала согласовать замену ПО с пользователями.
-                                    </li>
-                                </ol>
+                                <WaveActions waves={waves}/>
+                                {activeAudit && <button className="ghost-btn" onClick={()=>setPage("preparation")}>Открыть план подготовки</button>}
                             </Panel>
                         </>
                     )}
@@ -946,12 +925,26 @@ function Workspace({ token, onLogout }) {
                 </div>
             </main>
 
+            {handoff && page!=="assistant" && <AssistantDrawer close={()=>setHandoff(null)}>{assistantView}</AssistantDrawer>}
             {selected && (
-                <WorkstationModal key={selected?.id} selected={selected} onClose={() => setSelected(null)}
+                <WorkstationModal audit={activeAudit} onAsk={activeAudit?.shared ? null : askAssistant} key={selected?.id} selected={selected} onClose={() => setSelected(null)}
                     onSave={canEdit && activeAudit && !activeAudit.shared && selected?.fromBackend ? saveWorkstation : undefined} />
             )}
         </div>
     );
+}
+
+function AssistantDrawer({children,close}){
+    const ref=useRef(null);
+    useEffect(()=>{
+        const dialog=ref.current;
+        dialog.showModal();
+        return ()=>dialog.close();
+    },[]);
+    return <dialog ref={ref} className="assistant-drawer assistant-main" aria-label="Ассистент миграции" onCancel={close}>
+        <header><h2>Ассистент миграции</h2><button className="icon-button" aria-label="Вернуться к странице" onClick={close}><Icon name="close"/></button></header>
+        {children}
+    </dialog>;
 }
 
 export default App;

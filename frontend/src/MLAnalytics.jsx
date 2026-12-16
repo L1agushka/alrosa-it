@@ -44,11 +44,11 @@ export default function MLAnalytics({ fleet = [], sessionId, onPick }) {
         <div><span>Высокая оценка риска</span><strong>{s.high_risk_count}</strong><small>Порог от {data.risk_thresholds.high}%</small></div>
         <div><span>Проверено рабочих мест</span><strong>{s.total_analyzed}</strong><small>Проверка №{sessionId}</small></div>
       </div>
-      {model && <Panel title="Как проверена модель" hint="Эти показатели характеризуют синтетический тест, а не точность на реальных инцидентах АЛРОСА.">
+      {model && <details><summary>Как проверена модель · метрики и ограничения</summary><Panel title="Проверка прогноза" hint="Эти показатели характеризуют синтетический тест, а не точность на реальных инцидентах АЛРОСА.">
         <div className="validation-grid"><div><strong>500</strong><span>записей в отложенном тесте</span></div><div><strong>{data.metrics.roc_auc}</strong><span>ROC-AUC · baseline {data.baseline_metrics?.metrics?.roc_auc ?? data.baseline_metrics?.roc_auc ?? "—"}</span></div><div><strong>{data.metrics.brier_score}</strong><span>Brier score · меньше лучше</span></div><div><strong>{(data.metrics.accuracy * 100).toFixed(1)}%</strong><span>Accuracy на тесте</span></div></div>
         <p>Обучение: {data.model_info?.split?.train_rows} записей. Калибровка проводится только на обучающей части. Признаки: оборудование, ПО, подразделение и допущение о периферии.</p>
         <details><summary>Воспроизводимость и ограничения</summary><p>{data.scenario_notice}</p><p>Периферия в реестре не измерена: принято два устройства. Новые подразделения и значения вне диапазона обучения отмечены в данных рабочих мест.</p><p className="checksum">SHA-256 датасета: {data.model_info?.dataset_sha256}</p><p className="checksum">SHA-256 модели: {data.model_info?.model_sha256}</p></details>
-      </Panel>}
+      </Panel></details>}
       <Panel title="Рабочие места для проверки" hint="Изменение показано в процентных пунктах. Низкий риск не снимает блокирующее ПО.">
         <label className="field-label" htmlFor="ml-search">Найти рабочее место или группу</label>
         <input id="ml-search" className="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Номер компьютера или подразделение" />

@@ -32,8 +32,11 @@ export default function Overview({ rows, blockers, audit, history, rechecking, o
   const targets = [...new Set(rows.map(row => row.targetOs).filter(Boolean))];
   const targetText = targets.length > 1 ? `Целевых ОС: ${targets.length}` : targets[0] || audit?.target;
   return <div className="overview-workspace">
-    <div className="overview-intro"><div><h2>Подготовка подразделений</h2><p>Найдите ограничения, проверьте причины и определите следующую очередь перехода.</p></div><button className="ghost-btn" onClick={onReport}>Открыть отчёт<Icon name="arrow"/></button></div>
-    <dl className="summary-strip">{metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{new Intl.NumberFormat('ru').format(value)}</dd></div>)}</dl>
+    <div className="overview-intro"><div><h2>К переходу готовы {metrics[1][1]} из {rows.length} ПК</h2>
+      {departments[0]?.blocked>0 && <p>Больше всего блокировок в подразделении «{departments[0].name}» · {departments[0].blocked} ПК</p>}</div>
+      <button className="ghost-btn" onClick={onReport}>Открыть отчёт<Icon name="arrow"/></button></div>
+    <dl className="summary-strip">{metrics.map(([label,value],i)=><div key={label}><dt>{label}</dt>
+      <dd><button aria-label={label+' · '+value} onClick={()=>onDepartment('', ['','Готов','Частично','Не готов'][i])}>{value}</button></dd></div>)}</dl>
     <div className="preview-context"><span>Проверка №{audit?.id} · {targetText}</span>
       {audit?.version === 1 && <p>Проверка по прежним правилам. Повторите её, чтобы учесть неизвестные программы и необходимые замены.</p>}
       {compare && <p>По сравнению с проверкой №{previous.id}: соответствуют правилам {previous.summary.ready} → {audit.summary.ready}, требуют подготовки {previous.summary.upgrade_required} → {audit.summary.upgrade_required}, с ограничениями {previous.summary.blocked} → {audit.summary.blocked}.</p>}
@@ -47,9 +50,13 @@ export default function Overview({ rows, blockers, audit, history, rechecking, o
     </div>
     {previous && <AuditComparison key={audit.id} audit={audit} rows={rows} onPick={onPick}/>}
     <div className="overview-columns">
-      <section className="department-section"><h3>Подразделения</h3><div className="department-table"><div className="department-table-head"><span>Подразделение</span><span>Готовы</span><span>Подготовка / блокировка</span></div>
-        {departments.map(group => <button className="department-row" key={group.name} onClick={() => onDepartment(group.name)}><span className="department-name">{group.name}<small>{group.total} рабочих мест</small></span><span className="department-ready">{group.ready}<small>из {group.total}</small><span className="readiness-track" aria-hidden="true"><i style={{width:`${group.ready / group.total * 100}%`}}/></span></span><span className="department-issues"><span>{group.prepare} / {group.blocked}</span><Icon name="arrow"/></span></button>)}
-      </div></section>
+      <section className="department-section"><h3>Подразделения</h3><div className="dept-grid">
+      <div className="dept-head"><span>Подразделение</span><span>Готовы</span><span>Подготовка</span><span>Блокировки</span></div>
+      {departments.map(group=><div className="dept-line" key={group.name}>
+        <button onClick={()=>onDepartment(group.name)}>{group.name} · {group.total}</button>
+        {['Готов','Частично','Не готов'].map((status,i)=><button key={status} aria-label={group.name+' · '+status+' · '+[group.ready,group.prepare,group.blocked][i]}
+          onClick={()=>onDepartment(group.name,status)}><span>{['Готовы','Подготовка','Блокировки'][i]}</span>{[group.ready,group.prepare,group.blocked][i]}</button>)}
+      </div>)}</div></section>
       <section className="obstacles-section"><h3>Что требует внимания</h3><p className="muted">Число рабочих мест с замечаниями каждого типа.</p><div className="obstacle-list">{blockers.length ? blockers.map(([type, value]) => <div className="obstacle-row" key={type}><div><strong>{type}</strong><p>{value.fix}</p></div><span>{value.count}<small>мест</small></span></div>) : <p className="empty">В сохранённой проверке замечаний нет. Подтвердите рабочие сценарии перед переходом.</p>}</div><button className="text-button" onClick={onCriteria}>Проверить критерии групп<Icon name="arrow"/></button></section>
     </div>
     {frequentSoftware.length > 0 && <section className="department-section audit-common-issues"><h3>Частые замечания по ПО</h3>

@@ -1,9 +1,16 @@
 """Authenticated transport for private migration conversations."""
+import asyncio
+import json
+from threading import Event
+from fastapi.responses import StreamingResponse
+from ...core.database import SessionLocal
+from ...domain.errors import AuditError
+from ...integrations.turn_stream import sink
 from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, StrictBool, Field
 from ...integrations.migration_provider import PublicProduct
 from ...core.database import get_db
 from ...dependencies.auth import require_viewer, require_analyst, require_audit_revision
@@ -81,6 +88,21 @@ def conditions(id_: UUID, app: Service, current: Viewer):
     return app.conditions(str(id_), current.id)
 
 
+class ChatTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=120)
+
+
+@router.patch("/conversations/{id_}", response_model=ConversationRead)
+def rename(id_: UUID, body: ChatTitle, app: Service, current: Viewer):
+    return app.rename(str(id_), current.id, body.title)
+
+
+@router.get("/conversations/{id_}/materials/{material_id}")
+def document(id_: UUID, material_id: UUID, app: Service, current: Viewer) -> dict[str, str]:
+    return app.document(str(id_), current.id, str(material_id))
+
+
 @router.get("/materials", response_model=list[MaterialRead])
 def initial_materials(app: Service, current: Viewer):
     return app.initial_materials()
@@ -99,6 +121,53 @@ def upload_material(id_: UUID, app: Service, current: Viewer, file: UploadFile =
 @router.put("/conversations/{id_}/conditions", response_model=ConditionsRevision)
 def save_conditions(id_: UUID, command: ConditionsCommand, app: Service, current: Viewer):
     return app.save_conditions(str(id_), current.id, command)
+
+
+@router.post("/conversations/{id_}/turns/stream")
+async def stream_turn(id_: UUID, command: TurnCreate, current: Viewer):
+    owner, admin = current.id, current.role.value == "admin"
+    loop = asyncio.get_running_loop()
+    queue = asyncio.Queue()
+    stopped = Event()
+
+    def emit(data):
+        if stopped.is_set():
+            return False
+        loop.call_soon_threadsafe(queue.put_nowait, data)
+        return True
+
+    def work():
+        token = sink.set(emit)
+        try:
+            with SessionLocal() as db:
+                result = service(db).send(str(id_), owner, admin, command)
+                emit({"result":TurnRead.model_validate(result).model_dump(mode="json")})
+        except AuditError as exc:
+            emit({"error":exc.message})
+        except Exception:
+            emit({"error":"Не удалось завершить запрос. Проверьте историю диалога."})
+        finally:
+            sink.reset(token)
+            emit(None)
+
+    async def events():
+        task = asyncio.create_task(asyncio.to_thread(work))
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=10)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if event is None:
+                    await task
+                    return
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+        finally:
+            stopped.set()
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
 
 
 @router.post("/conversations/{id_}/turns", response_model=TurnRead)

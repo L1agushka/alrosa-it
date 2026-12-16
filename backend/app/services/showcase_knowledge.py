@@ -33,3 +33,24 @@ def demo_materials() -> tuple[AssistantMaterial, ...]:
             name=name, digest=digest, text=body,
         ))
     return tuple(materials)
+
+
+@lru_cache(maxsize=1)
+def organization_materials() -> tuple[AssistantMaterial, ...]:
+    """Administrator-mounted read-only public guidance for a single organization."""
+    root = Path("/etc/migration-desk/knowledge")
+    if not root.is_dir():
+        return ()
+    materials = []
+    for path in sorted(root.iterdir()):
+        if path.is_symlink() or not path.is_file() or path.suffix.lower() not in {".md", ".txt"}:
+            continue
+        with path.open("rb") as source:
+            name, digest, body = read_material(path.name, source.read(128 * 1024 + 1))
+        materials.append(AssistantMaterial(
+            id=str(uuid5(NAMESPACE_URL, f"migration-desk/organization/{name}/{digest}")),
+            name=name, digest=digest, text=body,
+        ))
+        if len(materials) == 20:
+            break
+    return tuple(materials)

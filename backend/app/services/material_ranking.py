@@ -78,9 +78,30 @@ PROFILE = "lexical_bm25_ru_v1"
 RUSSIAN = re.compile(r"[а-яё]{4,}")
 
 
+# Offline domain vocabulary complements lexical matches without exporting documents.
+CONCEPTS = {
+    "озу": ("озу", "ram", "оперативная память", "оперативной памяти", "оперативную память"),
+    "процессор": ("процессор", "cpu", "ядра", "ядер"),
+    "печать": ("принтер", "распечатать", "печать", "распечатка"),
+    "хранилище": ("ssd", "hdd", "накопитель", "диск"),
+    "офисныйпакет": ("офисный пакет", "офисное по", "офисные приложения"),
+}
+
+
+CONCEPT_PATTERNS = {
+    key: re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, terms)) + r")(?!\w)")
+    for key, terms in CONCEPTS.items()
+}
+
+
+def enriched(text: str) -> str:
+    folded = text.casefold()
+    return text + " " + " ".join(key for key, pattern in CONCEPT_PATTERNS.items() if pattern.search(folded))
+
+
 def rank_scores(query: str, texts: list[str]) -> list[float]:
     """Score without using inaccessible documents in document-frequency statistics."""
-    terms, identifiers = query_terms(query)
+    terms, identifiers = query_terms(enriched(query))
     if not terms or not texts:
         return [0.0] * len(texts)
     # Snowball objects are mutable and not thread-safe. One instance per invocation.
@@ -110,7 +131,7 @@ def rank_scores(query: str, texts: list[str]) -> list[float]:
     allowed: list[bool] = []
     frequencies: Counter[str] = Counter()
     for text in texts:
-        tokens = TOKEN.findall(text.casefold())
+        tokens = TOKEN.findall(enriched(text).casefold())
         # Exact numeric/code matching happens BEFORE stemming, including mixed scripts.
         valid = not identifiers or bool(identifiers.intersection(tokens))
         counts_for_query: Counter[str] = Counter()

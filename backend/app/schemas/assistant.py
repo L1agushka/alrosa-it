@@ -181,7 +181,15 @@ class ClarificationSubmission(StrictModel):
         return self
 
 
+class ContextOptions(StrictModel):
+    history: bool = Field(True, strict=True)
+    documents: bool = Field(True, strict=True)
+    rows: bool = Field(True, strict=True)
+    rules: bool = Field(True, strict=True)
+
+
 class TurnCreate(StrictModel):
+    context: ContextOptions = Field(default_factory=ContextOptions)
     material_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=5)
     request_id: UUID
     message: str = Field(min_length=1, max_length=6000)
@@ -192,7 +200,7 @@ class TurnCreate(StrictModel):
 
     @model_validator(mode="after")
     def clarification_is_private(self):
-        if self.material_ids and (self.cloud_task or self.department_move or self.clarification
+        if self.material_ids and (not self.context.documents or self.cloud_task or self.department_move or self.clarification
                                   or len(set(self.material_ids)) != len(self.material_ids)):
             raise ValueError("Выберите разные документы для обычного сообщения")
         if self.registry_model and (self.cloud_task or self.department_move):
@@ -211,6 +219,7 @@ class ConversationRead(BaseModel):
 
 
 class MaterialRead(StrictModel):
+    created_at: datetime | None = None
     model_config = ConfigDict(from_attributes=True)
     id: str
     name: str

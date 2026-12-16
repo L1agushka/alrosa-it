@@ -17,6 +17,8 @@ from ..schemas.audit import (
 from ..schemas.audit_comparison import AuditComparison, ComparisonFilter
 from ..schemas.assistant import InventoryChange, InventorySelector, InventoryUpdates
 from .audit_comparison import compare_audits
+from ..schemas.scenarios import Scenario, ScenarioResult
+from .scenarios import simulate
 from .parser import ParserError, parse_audit_file
 from .inventory_edits import propose
 
@@ -173,6 +175,30 @@ class AuditService:
             workstations=[upload_projection(r) for r in results],
         )
         return response
+
+    def station_history(self, audit_id: int, owner_id: int, station: str) -> list[dict]:
+        return self.uow.audits.station_history(audit_id, owner_id, station)
+
+    def scenario(self, audit_id: int, user_id: int, command: Scenario) -> ScenarioResult:
+        with self.uow:
+            source = self.get(audit_id, user_id)
+            items = tuple(InventoryItem(
+                row.workstation_ext_id, row.department or "Общий", row.ram_gb, row.cpu_cores,
+                row.disk_gb, tuple(row.installed_software or []), row.user_fullname, row.current_os,
+            ) for row in source.workstations)
+            if not items:
+                raise AuditError("empty_inventory", "В проверке нет рабочих мест", 422)
+            context = self.uow.audits.load_context(source.target_os_name, {r.department for r in items}, user_id)
+            result, proposed = simulate(items, context, command)
+            if command.confirm:
+                if command.minimum_ram is not None or command.confirm != result.fingerprint or not result.changes:
+                    raise AuditError("scenario_stale", "Обновите расчёт и проверьте изменения", 409)
+                saved = self.stage_import(ImportAudit(b"", source.filename, source.target_os_name, user_id),
+                                          proposed, source_audit_id=source.id)
+                if [saved.summary.ready, saved.summary.upgrade_required, saved.summary.blocked] != result.after:
+                    raise AuditError("scenario_stale", "Правила изменились. Повторите расчёт", 409)
+                result.saved_id = saved.id
+            return result
 
     def recheck(self, audit_id: int, creator_id: int, *, admin: bool, target_os: str | None,
                 workstation_id: str | None = None, updates: InventoryUpdates | None = None) -> AuditUploadResponse:

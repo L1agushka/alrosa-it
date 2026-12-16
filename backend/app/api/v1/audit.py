@@ -13,6 +13,8 @@ from ...schemas.audit import AuditAccessEventRead, AuditGrantCreate, AuditGrantR
 from ...schemas.audit_comparison import AuditComparison, ComparisonQuery
 from ...schemas.assistant import InventoryUpdates
 from ...schemas.errors import ErrorEnvelope
+from pydantic import BaseModel, Field
+from ...schemas.scenarios import Scenario, ScenarioResult
 from ...services.audit import AuditService, ImportAudit, MAX_FILE_BYTES
 
 router = APIRouter(
@@ -86,6 +88,20 @@ def grant_audit_access(session_id: int, body: AuditGrantCreate, service: Service
 @router.delete("/history/{session_id}/access/{user_id}", status_code=204)
 def revoke_audit_access(session_id: int, user_id: int, service: Service, current: Analyst) -> None:
     service.revoke_read(session_id, current.id, user_id, admin=current.role.value == "admin")
+
+
+class StationHistoryQuery(BaseModel):
+    station: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/history/{session_id}/station-history")
+def station_history(session_id: int, command: StationHistoryQuery, service: Service, current: Viewer) -> list[dict]:
+    return service.station_history(session_id, current.id, command.station)
+
+
+@router.post("/history/{session_id}/scenario", response_model=ScenarioResult)
+def scenario(session_id: int, command: Scenario, service: Service, current: InventoryEditor) -> ScenarioResult:
+    return service.scenario(session_id, current.id, command)
 
 
 @router.post("/history/{session_id}/recheck", response_model=AuditUploadResponse, status_code=201)

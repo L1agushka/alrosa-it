@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { documentTypes } from './documents.mjs';
+import { DocumentView } from './ChatExtras';
 import { request } from './client';
 
 export default function MaterialsPanel({ chatId, onSearch, onUploaded, busy, compact = false }) {
@@ -44,7 +45,8 @@ export default function MaterialsPanel({ chatId, onSearch, onUploaded, busy, com
     {failure&&<p role="alert">{failure} {!materials&&<button className="text-button" onClick={()=>setRetry(n=>n+1)}>Повторить</button>}</p>}
     {!materials&&!failure&&<p role="status">Загружаем список материалов…</p>}
     {materials?.length===0&&<p>В проекте пока нет материалов.</p>}
-    {materials?.length>0&&<><ul className="materials-list">{materials.map(item=><li key={item.id}><strong>{item.name}</strong><small>Версия {item.digest.slice(0,8)}</small></li>)}</ul>
+    {materials?.length>0&&<><ul className="materials-list">{materials.map(item=><li key={item.id}><strong>{item.name}</strong><small>{item.created_at?new Date(item.created_at+'Z').toLocaleString('ru-RU'):'Общий документ'} · {item.digest.slice(0,8)}</small>
+      <DocumentView chatId={chatId} item={{...item,line:0,excerpt:''}}/></li>)}</ul>
       <form className="conditions-form" onSubmit={event=>{event.preventDefault();if(query.trim())onSearch(query.trim());}}>
         <label>Вопрос по материалам <input aria-label="Вопрос по материалам" value={query} maxLength={400} onChange={event=>setQuery(event.target.value)} placeholder="Например, порядок проверки печати"/></label>
         <button className="primary-btn" disabled={busy||!query.trim()}>Найти фрагменты</button>

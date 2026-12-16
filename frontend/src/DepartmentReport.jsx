@@ -7,7 +7,7 @@ const plural = new Intl.PluralRules("ru");
 const stationNoun = {one: "место", few: "места", many: "мест"};
 const reasonNoun = {one: "причина", few: "причины", many: "причин"};
 
-function recommendedAction(issue) {
+export function recommendedAction(issue) {
   if (issue.type === "Оборудование") {
     const requirement = /^(ОЗУ|CPU|Диск): (\d+) \(требуется (\d+)\)$/.exec(issue.text);
     if (requirement) {

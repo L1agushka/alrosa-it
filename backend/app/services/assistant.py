@@ -19,8 +19,9 @@ from .inventory_edits import propose, inventory_csv
 from .group_policy import get_policy, revision
 from .local_assistant import PLACE_QUESTION, answer_for_place, offline_answer
 from .rule_impact import simulate_exact_allow
+from ..integrations.turn_stream import publish
 from .materials import find_sources, read_material
-from .showcase_knowledge import DEMO_CONTEXT, demo_materials
+from .showcase_knowledge import organization_materials, DEMO_CONTEXT, demo_materials
 from . import registry_assistant
 from .audit import AuditService, ImportAudit, parse_inventory
 from ..repositories.audit import AuditUnitOfWork
@@ -149,10 +150,24 @@ class AssistantService:
         chat = self.repository.owned(id_, owner_id)
         return ConditionsHistory(audit_id=chat.audit_session_id, versions=self.repository.condition_versions(id_))
 
+    def rename(self, id_: str, owner_id: int, title: str) -> ConversationRead:
+        with self.work:
+            chat = self.repository.owned(id_, owner_id, lock=True)
+            chat.title = title
+            return ConversationRead.model_validate(chat)
+
+    def document(self, id_: str, owner_id: int, material_id: str) -> dict:
+        self.repository.owned(id_, owner_id)
+        for row in self._visible_materials(id_):
+            if row.id == material_id:
+                return {"name": row.name, "text": row.text, "digest": row.digest}
+        raise AuditError("material_unavailable", "Источник не найден в этом диалоге", 404)
+
+    def _catalog(self):
+        return demo_materials() if settings.deployment_mode == "showcase" else organization_materials()
+
     def initial_materials(self) -> list[MaterialRead]:
-        if settings.deployment_mode != "showcase":
-            return []
-        return [MaterialRead.model_validate(row) for row in demo_materials()]
+        return [MaterialRead.model_validate(row) for row in self._catalog()]
 
     def materials(self, id_: str, owner_id: int) -> list[MaterialRead]:
         self.repository.owned(id_, owner_id)
@@ -160,9 +175,7 @@ class AssistantService:
 
     def _visible_materials(self, id_: str):
         uploaded = self.repository.materials(id_)
-        if settings.deployment_mode != "showcase":
-            return uploaded
-        catalog = demo_materials()
+        catalog = self._catalog()
         reserved = {item.name.casefold() for item in catalog}
         return [*catalog, *(item for item in uploaded if item.name.casefold() not in reserved)]
 
@@ -170,10 +183,10 @@ class AssistantService:
         name, digest, content = read_material(filename, data)
         with self.work:
             self.repository.owned(id_, owner_id, lock=True)
-            if settings.deployment_mode == "showcase" and any(
-                item.name.casefold() == name.casefold() for item in demo_materials()
+            if any(
+                item.name.casefold() == name.casefold() for item in self._catalog()
             ):
-                raise AuditError("reserved_material_name", "Это название занято материалами демостенда. Переименуйте файл", 422)
+                raise AuditError("reserved_material_name", "Это название занято общим документом. Переименуйте файл", 422)
             materials = self.repository.materials(id_)
             existing = next((row for row in materials if row.name == name and row.digest == digest), None)
             if existing:
@@ -434,11 +447,14 @@ class AssistantService:
                     return turn
                 return self.repository.finish(turn.id, answer.model_dump(mode="json", exclude_unset=True), None, None, None)
         citations = []
+        if not command.context.history:
+            history = []
         if cloud is None:
             saved = next(iter(self.repository.condition_versions(id_, limit=1)), None)
-            if saved and saved.audit_id == chat.audit_session_id:
+            if command.context.history and saved and saved.audit_id == chat.audit_session_id:
                 context["confirmed_conditions"] = saved.conditions.model_dump(mode="json")
-            if not command.clarification or command.registry_model:
+            if command.context.documents and (not command.clarification or command.registry_model):
+                publish(stage="Поиск по документам")
                 visible = self._visible_materials(id_)
                 if command.material_ids:
                     by_id = {row.id: row for row in visible}
@@ -530,10 +546,16 @@ class AssistantService:
         opted_in_history = [turn for turn in history if turn.registry_model and turn.response and turn.status == "succeeded"]
         requested = registry_assistant.requested_workstations(command.message)
         initial = None
-        if requested:
+        if not command.context.rules:
+            context = {k:v for k,v in context.items() if k not in {"saved_blocker_rules", "obstacles"}}
+        if requested and command.context.rows:
             query = registry_assistant.RegistryPage(workstation_ids=requested)
             initial = registry_assistant.page(self.repository, audit_id, query)
         messages = registry_assistant.registry_messages(command.message, context, sources_by_ref, opted_in_history, initial, audit_id=audit_id)
+        if not command.context.rows:
+            messages.insert(1, {"role":"system", "content":"Строки реестра недоступны. Используй только сводку. Не запрашивай read_rows."})
+        if command.material_ids:
+            messages.insert(1, {"role":"system", "content":"В evidence доступны выдержки выбранных документов, не весь текст. Для сравнения укажи источники и ограничения выводов."})
         limit = Decimal(str(settings.assistant_budget_usd))
         with self.work:
             turn, created = self.repository.reserve(id_, owner_id, str(command.request_id), command.message,
@@ -545,6 +567,8 @@ class AssistantService:
 
         def dispatch(request: list[dict[str, str]]):
             nonlocal dispatched
+            if not publish(stage="Формирую ответ"):
+                raise ProviderError("request_cancelled")
             if dispatched:
                 with self.work:
                     self.repository.allocate_budget(self.repository.lock_budget(), estimated_reservation(request), limit)
@@ -552,6 +576,10 @@ class AssistantService:
             return self.call_registry_model(owner_id, request)
 
         def read_page(query: registry_assistant.RegistryPage):
+            if not publish(stage="Проверяю рабочие места"):
+                raise ProviderError("request_cancelled")
+            if not command.context.rows:
+                return {"rows": [], "message": "Пользователь отключил доступ к строкам."}
             if self.repository.accessible_audit(audit_id, owner_id, admin) is None:
                 raise ProviderError("registry_model_access_revoked")
             return registry_assistant.page(self.repository, audit_id, query)

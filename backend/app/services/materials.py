@@ -1,4 +1,5 @@
 """Bounded text extraction and local retrieval for attached project material."""
+import re
 import subprocess
 import sys
 from hashlib import sha256
@@ -63,7 +64,11 @@ def find_sources(query: str, materials: list[AssistantMaterial], *, selected: bo
             units.append((material, start, "\n".join(current)))
     ranked = sorted(zip(rank_scores(query, [text for _, _, text in units]), units), key=lambda row: -row[0])
     hits = [unit for score, unit in ranked if score > 0]
-    if selected:
+    overview = re.search(
+        r"\b(сравни(?:ть|те)?|сопоставь|перескажи|обобщи|резюме|summarize|compare|о ч[её]м|краткое содержание)\b",
+        query, re.I,
+    )
+    if selected and overview:
         # A broad request like "summarize this" may share no words with the file.
         # Include at least the best passage (or the opening) from each chosen version.
         first = {}

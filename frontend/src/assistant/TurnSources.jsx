@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DocumentView } from './ChatExtras';
 import Icon from '../Icon';
 import { request } from './client';
 
@@ -67,6 +68,7 @@ export default function TurnSources({ chatId, turn }) {
           <blockquote key={index}>
             <small>Строка {item.line} · версия {item.digest.slice(0,8)}</small>
             <span>{item.excerpt}</span>
+            <DocumentView chatId={chatId} item={item}/>
           </blockquote>
         ))}
       </div>

@@ -1,8 +1,19 @@
 import { useEffect, useRef, useState } from "react";
+import { recommendedAction } from "./DepartmentReport";
+import {apiFetch} from "./api";
 import { StatusBadge } from "./ui";
 
-export default function WorkstationModal({ selected, onClose, onSave }) {
+export default function WorkstationModal({ selected, onClose, onSave, onAsk, audit }) {
   const dialog = useRef(null);
+  const [history,setHistory]=useState(null);
+  async function loadHistory(){
+    try {
+      const result=await apiFetch('/api/v1/audit/history/'+audit.id+'/station-history',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({station:selected.id})});
+      if(!result.ok)throw Error();
+      setHistory(await result.json());
+    }catch{setHistory(false);}
+  }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -57,8 +68,15 @@ export default function WorkstationModal({ selected, onClose, onSave }) {
         <div><span>Объём диска</span><strong>{selected.disk ?? "—"} ГБ</strong></div>
         <div><span>Текущая ОС</span><strong>{selected.os || "Не указана"}</strong></div>
       </div>
+      <p>Проверка №{audit?.id}{audit?.source ? ' · предыдущая №'+audit.source : ''} · {selected.targetOs || audit?.target}</p>
+      {onAsk && <button className="ghost-btn" disabled={saving} onClick={()=>onAsk(selected)}>Обсудить с ассистентом</button>}
+      {audit?.source&&!audit.shared&&<details className="station-history" onToggle={e=>{if(e.currentTarget.open&&!history)void loadHistory();}}>
+        <summary>История рабочего места</summary>
+        {history===false?<p>Не удалось загрузить историю. Откройте раздел повторно.</p>:history===null?<p>Загружаем…</p>:
+          history.length?history.map(row=><p key={row.id}>№{row.id} · {row.department} · {row.ram_gb} ГБ ОЗУ · {row.cpu_cores} ядер · диск {row.disk_gb} ГБ · волна {row.wave||'—'}</p>):<p>Нет доступных версий.</p>}
+      </details>}
       <h3>Что мешает переходу</h3>
-      {blockers.length ? <ul className="station-blockers">{blockers.map((b,i)=><li key={i}><strong>{b.type || "Ограничение"}</strong><p>{b.text || String(b)}</p></li>)}</ul> : <p className="preview-note">В сохранённой проверке замечаний нет.</p>}
+      {blockers.length ? <ul className="station-blockers">{blockers.map((b,i)=><li key={i}><strong>{b.type || "Ограничение"}</strong><p>{b.text || String(b)}</p><p>{recommendedAction(b)}</p></li>)}</ul> : <p className="preview-note">В сохранённой проверке замечаний нет.</p>}
       <h3>Установленные программы · {software.length}</h3>
       {software.length ? <ul className="station-software">{software.map((name,i)=><li key={i}>{name}</li>)}</ul> : <p>Список программ не передан в реестре.</p>}
       {onSave && <details className="conditions-panel workstation-edit">

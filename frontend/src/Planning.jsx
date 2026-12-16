@@ -1,0 +1,175 @@
+import { useMemo, useState } from 'react';
+import { apiFetch } from './api';
+import { download } from './engine';
+import { recommendedAction } from './DepartmentReport';
+
+const labels = ['Можно переходить', 'Нужна подготовка', 'Есть блокировки', 'Без оценки'];
+
+const money = value => new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(value);
+
+function reasons(rows) {
+  const counts = new Map();
+  for (const row of rows) for (const action of new Set(row.blockers.map(recommendedAction))) {
+    counts.set(action,(counts.get(action)||0)+1);
+  }
+  return [...counts].sort((a,b)=>b[1]-a[1]);
+}
+
+export function WaveActions({waves}) {
+  return waves.map(([name,rows],i) => rows.length > 0 && <section className="wave-action" key={name}>
+    <h3>{i===3 ? labels[i] : name} · {rows.length}</h3>
+    {i===0 ? <p>Подтвердите рабочие сценарии, печать и доступ к сервисам перед переходом.</p> :
+      i===3 ? <p>Проверьте исходные данные и повторите оценку.</p> :
+      <ul>{reasons(rows).map(([action,count])=><li key={action}>{action} <strong>Затронуто ПК — {count}</strong></li>)}</ul>}
+  </section>);
+}
+
+export function Waves({waves,onPick,exportReport,onPlan}) {
+  const [q,setQ] = useState('');
+  const [dept,setDept] = useState('');
+  const [tab,setTab] = useState(0);
+  const [table,setTable] = useState(false);
+  const [expanded,setExpanded] = useState({});
+  const all = waves.flatMap(([,items])=>items);
+  const groups = waves.map(([name,items])=>[name,items.filter(r=>(!dept||r.department===dept)&&
+    [r.id,r.user,r.department].some(t=>t.toLowerCase().includes(q.trim().toLowerCase())))]);
+  const total = groups.reduce((n,[,items])=>n+items.length,0);
+  return <>
+    <div className="planning-tools">
+      <input className="search" aria-label="Поиск по волнам" placeholder="Поиск по ПК" value={q} onChange={e=>setQ(e.target.value)}/>
+      <select className="search" aria-label="Подразделение" value={dept} onChange={e=>setDept(e.target.value)}>
+        <option value="">Все отделы</option>{[...new Set(all.map(r=>r.department))].sort().map(d=><option key={d}>{d}</option>)}
+      </select>
+      <button className="ghost-btn" onClick={()=>setTable(!table)}>{table?'Компактно':'Таблица'}</button>
+      <button className="ghost-btn" onClick={onPlan}>План подготовки</button>
+    </div>
+    <div className="wave-tabs">{groups.map(([name,list],i)=>(i!==3||waves[3][1].length>0)&&<button key={name} aria-pressed={tab===i} onClick={()=>setTab(i)}>{i===3?'Без оценки':name} · {list.length}</button>)}</div>
+    {!total && <p role="status">{all.length?'Нет совпадений. Измените фильтры.':'Загрузите реестр в разделе «Рабочие места».'}</p>}
+    <section className={'wave-cols'+(table?' table-waves':'')}>{groups.map(([name,list],i)=>(i!==3||waves[3][1].length>0)&&
+      <div className={'panel'+(tab===i?' chosen':'')} key={name}>
+        <div className="panel-header"><div><h3>{i===3?'Без оценки':name}</h3><p>{labels[i]}</p></div>
+        <button className="text-button" disabled={!list.length} onClick={()=>exportReport(list,i+1)} aria-label={'Скачать CSV · '+name}>CSV</button></div>
+        <p><b>{list.length} ПК</b>{total>0 && ' · '+Math.round(100*list.length/total)+'% выборки'}</p>
+        {list.length>0 && <p className="wave-advice">{reasons(list)[0]?.[0] || (i===0?'Проверьте рабочие сценарии.':'Повторите проверку.')}</p>}
+        <div className={table?'wave-list':'chips'}>{list.slice(0,expanded[i] ? list.length : 36).map(r=>
+          <button type="button" key={r.id} className={table?'wave-record':'mini '+['ok','warn','bad','warn'][i]} onClick={()=>onPick(r)}>
+            {r.id}{table&&<><span>{r.department}</span><span>{r.blockers.map(b=>b.text).join(' · ')||'Замечаний нет'}</span></>}
+          </button>)}</div>
+        {list.length>36&&<button className="text-button" onClick={()=>setExpanded({...expanded,[i]:!expanded[i]})}>{expanded[i]?'Свернуть':'Показать все · '+list.length}</button>}
+      </div>)}</section>
+  </>;
+}
+
+export function Scenarios({audit,rows,onSaved,onPick}) {
+  const [form,setForm]=useState({department:'',ram:'',minimum_ram:'',software:'',replacement:''});
+  const [preview,setPreview]=useState(null);
+  const [variants,setVariants]=useState([]);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [price,setPrice]=useState('');
+  const [saved,setSaved]=useState(null);
+  const subset=rows.filter(r=>!form.department||r.department===form.department);
+  const apps=[...new Set(subset.flatMap(r=>r.installed))].sort();
+  const machine = useMemo(()=>new Map(rows.map(r=>[r.id,r])),[rows]);
+  function field(key) {
+    return {value:form[key],onChange:e=>{
+      setForm({...form,[key]:e.target.value,...(key==='department'?{software:'',replacement:''}:{})});
+      setPreview(null);setError('');
+    }};
+  }
+  async function run(confirm) {
+    if(busy)return;
+    setBusy(true);setError('');
+    try {
+      const command={};
+      for(const [key,val] of Object.entries(form)) if(val.trim())command[key]=['ram','minimum_ram'].includes(key)?Number(val):val.trim();
+      if(confirm)command.confirm=preview.fingerprint;
+      const res=await apiFetch('/api/v1/audit/history/'+audit.id+'/scenario',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)});
+      const data=await res.json();
+      if(!res.ok)throw Error(data.error?.message||'Проверьте параметры сценария.');
+      if(data.saved_id){setSaved(data.saved_id);await onSaved(data.saved_id);}
+      else {
+        setPreview(data);
+        const label=[form.department||'Все отделы',form.ram&&'ОЗУ до '+form.ram+' ГБ',form.minimum_ram&&'Порог '+form.minimum_ram+' ГБ',
+          form.software&&form.software+' → '+form.replacement].filter(Boolean).join(' · ');
+        setVariants(old=>[{label,form,price,data},...old.filter(v=>v.label!==label)].slice(0,5));
+      }
+    }catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  const newlyReady=preview?.changes.filter(x=>x.before!==1&&x.after===1).length;
+  return <section className="scenario">
+    <h2>Что изменится после подготовки</h2>
+    <p>Проверка №{audit.id}. Оба варианта рассчитаны по действующим правилам. До подтверждения реестр останется прежним.</p>
+    <form onSubmit={e=>{e.preventDefault();run(false);}}>
+      <fieldset disabled={busy||!!saved} className="scenario-fields">
+        <label>Подразделение<select {...field('department')}><option value="">Весь реестр</option>{[...new Set(rows.map(r=>r.department))].sort().map(d=><option key={d}>{d}</option>)}</select></label>
+        <label>Увеличить ОЗУ до, ГБ<input type="number" min="1" max="1048576" placeholder="Без изменений" {...field('ram')}/></label>
+        <label>Минимум ОЗУ по правилам, ГБ<input type="number" min="1" max="1048576" placeholder="Только для прогноза" {...field('minimum_ram')}/></label>
+        <label>Заменить программу<select {...field('software')}><option value="">Без замены</option>{apps.map(a=><option key={a}>{a}</option>)}</select></label>
+        <label>Новая программа<input required={!!form.software} disabled={!form.software} maxLength={255} {...field('replacement')}/></label>
+        <label>Расходы на один изменённый ПК, ₽<input type="number" min="0" step="0.01" placeholder="Не указаны" value={price} onChange={e=>setPrice(e.target.value)}/></label>
+      </fieldset>
+      <button className="primary-btn" disabled={busy||!!saved||!(form.software||form.ram||form.minimum_ram)}>{busy?'Пересчитываем…':'Рассчитать сценарий'}</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {variants.length>1 && <section><h3>Сравнение последних вариантов</h3>
+      {variants.map(v=><button key={v.label} disabled={busy} className="wave-record" onClick={()=>{setForm(v.form);setPrice(v.price);setPreview(v.data);}}>
+        <span>{v.label}</span><span>Готовы {v.data.before[0]} → {v.data.after[0]}</span>
+        <span>{v.data.changes.length} ПК с изменениями {v.price&&!v.form.minimum_ram?' · '+money(v.price*v.data.changes.length)+' ₽':''}</span></button>)}
+    </section>}
+    {preview && <section aria-live="polite"><h3>В первую волну добавится ПК — {newlyReady}</h3>
+      <p>Изменения затронут {preview.changes.length} из {rows.length} ПК.{price&&!form.minimum_ram&&' Оценка расходов — '+money(price*preview.changes.length)+' ₽.'}</p>
+      <div className="scenario-stats">{preview.before.map((n,i)=><span key={i}>{labels[i]} <strong>{n} → {preview.after[i]}</strong></span>)}</div>
+      <details><summary>Изменения и оставшиеся ограничения</summary>
+        {preview.changes.map(r=><button type="button" key={r.id} className="wave-record" onClick={()=>onPick(machine.get(r.id))}>{r.id}<span>Волна {r.before} → {r.after}</span><span>{r.reasons.join(' · ')||'Замечаний нет'}</span></button>)}
+      </details>
+      {form.minimum_ram?<p>Изменение требований используется только для прогноза. Сохранить требования можно в критериях групп.</p>:
+        preview.changes.length>0&&<details><summary>Сохранить после фактической модернизации</summary><p>Создадим новую проверку с изменёнными характеристиками. Исходная проверка сохранится.</p>
+          <button className="primary-btn" disabled={busy||!!saved} onClick={()=>run(true)}>Подтвердить и создать проверку</button></details>}
+    </section>}
+  </section>;
+}
+
+export function Preparation({rows,audit,owner}) {
+  const key='preparation:'+owner+':'+audit.id;
+  const [plan,setPlan]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key))||{};}catch{return {};}});
+  const [warning,setWarning]=useState('');
+  const [calendar,setCalendar]=useState(false);
+  const tasks=useMemo(()=>{
+    const groups=new Map();
+    for(const row of rows)for(const issue of row.blockers){
+      const action=recommendedAction(issue);
+      const name=JSON.stringify([row.department,action]);
+      if(!groups.has(name))groups.set(name,{name,dept:row.department,action,ids:new Set()});
+      groups.get(name).ids.add(row.id);
+    }
+    return [...groups.values()].sort((a,b)=>b.ids.size-a.ids.size);
+  },[rows]);
+  const ordered = calendar ? [...tasks].sort((a,b)=>(plan[a.name]?.date||'9999').localeCompare(plan[b.name]?.date||'9999')) : tasks;
+  function update(name,field,value){
+    const next={...plan,[name]:{...plan[name],[field]:value}};
+    setPlan(next);
+    try{sessionStorage.setItem(key,JSON.stringify(next));}catch{setWarning('Не удалось сохранить черновик. Скачайте план перед выходом.');}
+  }
+  function save(){
+    download('plan-'+audit.id+'.txt',['План подготовки · проверка №'+audit.id,...ordered.map(t=>[t.dept,t.action,
+      plan[t.name]?.owner||'Назначить ответственного',plan[t.name]?.date||'Без срока',plan[t.name]?.criteria||'Замечание снято при повторной проверке',plan[t.name]?.status||'К выполнению',
+      [...t.ids].join(', ')].join(' · '))].join('\n'),'text/plain;charset=utf-8');
+  }
+  return <section className="preparation">
+    <div className="planning-tools"><h2>План подготовки · №{audit.id}</h2><button className="ghost-btn" aria-pressed={calendar} onClick={()=>setCalendar(!calendar)}>{calendar?"По числу ПК":"По срокам"}</button><button className="ghost-btn" onClick={save}>Скачать план</button></div>
+    <p>Черновик хранится в этой вкладке. После работ повторите проверку и сравните результаты в обзоре. Отметки не меняют волны.</p>
+    {warning&&<p role="alert">{warning}</p>}
+    {!tasks.length&&<p>Замечаний нет. Подтвердите рабочие сценарии с сотрудниками.</p>}
+    {ordered.map(t=><section className="prep-task" key={t.name}>
+      {calendar&&<strong>{plan[t.name]?.date?new Date(plan[t.name].date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}):'Без срока'}</strong>}
+      <h3>{t.dept} · {t.ids.size} ПК</h3><p>{t.action}</p>
+      <div className="scenario-fields">
+        <label>Ответственный<input maxLength={100} value={plan[t.name]?.owner||''} onChange={e=>update(t.name,'owner',e.target.value)}/></label>
+        <label>Срок<input type="date" value={plan[t.name]?.date||''} onChange={e=>update(t.name,'date',e.target.value)}/></label>
+        <label>Статус<select value={plan[t.name]?.status||'К выполнению'} onChange={e=>update(t.name,'status',e.target.value)}>{['К выполнению','В работе','Ждёт проверки','Проверено'].map(s=><option key={s}>{s}</option>)}</select></label>
+        <label className="task-check">Критерий приёмки<input maxLength={280} value={plan[t.name]?.criteria??'Замечание снято при повторной проверке'} onChange={e=>update(t.name,'criteria',e.target.value)}/></label>
+      </div><details><summary>Рабочие места</summary>{[...t.ids].join(', ')}</details>
+    </section>)}
+  </section>;
+}

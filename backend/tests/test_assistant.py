@@ -710,6 +710,11 @@ def test_attachment_selection_uses_exact_versions_and_only_this_chat(assistant, 
 
     result = ask([versions[0]['id']]).json()
     assert not result['response']['diagram']
+    assert client.get(base + '/materials/' + versions[0]['id']).json()['text'] == 'Печать: первая'
+    assert client.patch(base, json={'title':'Печать'}).json()['title'] == 'Печать'
+    unrelated = client.post(base + '/turns', json={'request_id':str(uuid4()),'message':'Как установить компас?',
+                                                 'material_ids':[versions[0]['id']]}).json()
+    assert not unrelated['material_sources']
     assert 'Печать: первая' in result['response']['message']
     assert [item['excerpt'] for item in result['material_sources']] == ['Печать: первая']
     broad = client.post(base + '/turns', json={'request_id': str(uuid4()), 'message': 'Сравни документы',
@@ -751,3 +756,31 @@ def test_attachment_pdf_docx_extraction(assistant):
         assert client.post(base + '/materials', files={'file': (name, b'broken')}).status_code == 422
         result = send(client, chat_id, 'По материалам: ' + phrase).json()
         assert result['material_sources'][0]['excerpt'] == phrase
+
+
+def test_offline_stream_selection(assistant, monkeypatch):
+    client, chat_id, _ = assistant
+    monkeypatch.setattr(settings, "assistant_local_model_enabled", False)
+    url = f"/api/v1/assistant/conversations/{chat_id}/turns/stream"
+    response = client.post(url, json={"message":"Проверка","request_id":str(uuid4()),"context":{"documents":False}})
+    events = [json.loads(line[5:]) for line in response.text.splitlines() if line.startswith("data:")]
+    assert events[-1]["result"]["status"] == "succeeded"
+    assert not events[-1]["result"]["material_sources"]
+
+
+def test_stream_only_exposes_message():
+    from app.integrations.turn_stream import sink, draft
+    from app.integrations.migration_provider import read_events
+    assert not draft('{"read_rows":{"message":"служебное"}}')
+    events = []
+    token = sink.set(lambda data: events.append(data) or True)
+    try:
+        message = "Ответ по выбранному подразделению"
+        text = json.dumps({"answer":{"message":message,"actions":["test"]}}, ensure_ascii=False)
+        lines = [{"type":"response.output_text.delta","delta":text},
+                 {"type":"response.completed","response":{"status":"completed"}}]
+        response = httpx.Response(200, content="".join("data: " + json.dumps(row) + "\n\n" for row in lines))
+        assert read_events(response)["status"] == "completed"
+        assert events == [{"draft":message}]
+    finally:
+        sink.reset(token)

@@ -97,3 +97,63 @@ def test_showcase_guests_can_revise_only_their_own_seeded_audits(monkeypatch):
         resumed = guest_a.post(f"{chat_path}/turns", json=request)
         assert resumed.status_code == 200, resumed.text
         assert resumed.json()["status"] == "succeeded", resumed.text
+
+
+def test_showcase_scenario(monkeypatch):
+    from app.core.config import settings
+    from conftest import browser_client
+    with browser_client() as client:
+        monkeypatch.setattr(settings, "deployment_mode", "showcase")
+        assert client.post("/api/v1/auth/showcase").status_code == 201
+        client.headers["X-CSRF-Token"] = client.cookies["csrf_token"]
+        history = "/api/v1/audit/history"
+        source = client.get(history).json()[0]
+        url = f"{history}/{source['id']}/scenario"
+        result = client.post(url, json={"ram": 32})
+        assert result.status_code == 200, result.text
+        preview = result.json()
+        assert sum(preview["before"]) == sum(preview["after"]) == 48
+        assert preview["changes"] and not preview["saved_id"]
+        assert any(row["after"] != 1 for row in preview["changes"])
+        assert client.post(url, json={"ram": 33, "confirm": preview["fingerprint"]}).status_code == 409
+        assert client.get(history).json()[0]["id"] == source["id"]
+        saved = client.post(url, json={"ram": 32, "confirm":preview["fingerprint"]}).json()
+        assert saved["saved_id"] != source["id"]
+        assert client.get(history + "/" + str(saved["saved_id"])).json()["source_audit_id"] == source["id"]
+        lineage = client.post(history + "/" + str(saved["saved_id"]) + "/station-history",
+                              json={"station":"DEMO-002"}).json()
+        assert [item["ram_gb"] for item in lineage] == [32, 2]
+
+def test_restricted_context_stream(monkeypatch):
+    from uuid import uuid4
+    import json
+    from app.core.config import settings
+    from app.services import assistant
+    from conftest import browser_client
+
+    with browser_client() as guest:
+        monkeypatch.setattr(settings, "deployment_mode", "showcase")
+        monkeypatch.setattr(settings, "assistant_cloud_public_enabled", True)
+        monkeypatch.setattr(settings, "assistant_api_key", "test-only")
+        monkeypatch.setattr(settings, "assistant_endpoint", "https://api.voidluv.com/v1")
+        monkeypatch.setattr(settings, "assistant_model", "gpt-6.1-terra")
+        monkeypatch.setattr(settings, "assistant_budget_usd", 1)
+        assert guest.post("/api/v1/auth/showcase").status_code == 201
+        guest.headers["X-CSRF-Token"] = guest.cookies["csrf_token"]
+        prefix = "/api/v1/assistant"
+        guest.put(prefix+"/privacy", json={"enabled":False})
+        guest.put(prefix+"/registry-access", json={"enabled":True})
+        audit_id = guest.get("/api/v1/audit/history").json()[0]["id"]
+        chat = guest.post(prefix+"/conversations", json={"title":"Тест", "audit_session_id":audit_id}).json()
+        def model(messages, endpoint, **kwargs):
+            data = json.loads(messages[2]["content"].split(": ",1)[1])
+            assert not data["evidence"] and not data.get("requested_rows")
+            assert not data["audit"]["saved_blocker_rules"]
+            return {"answer":{"message":"Сводка готова"},"citations":[]}, {}
+        monkeypatch.setattr(assistant,"complete_json",model)
+        response=guest.post(prefix+"/conversations/"+chat["id"]+"/turns/stream",
+                            json={"request_id":str(uuid4()), "registry_model":True,
+                                  "message":"ОЗУ DEMO-002", "context":{"documents":False, "rows":False,
+                                                                       "rules":False, "history":False}})
+        events=[json.loads(line[5:]) for line in response.text.splitlines() if line.startswith("data:")]
+        assert events[-1]["result"]["response"]["message"] == "Сводка готова",events

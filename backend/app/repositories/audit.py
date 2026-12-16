@@ -313,6 +313,21 @@ class AuditRepository:
                     self.db.execute(insert(table), values[offset : offset + BATCH_SIZE])
         return audit
 
+    def station_history(self, audit_id: int, owner_id: int, station: str) -> list[dict]:
+        # Only own, connected predecessors. An identically named PC in another upload is unrelated.
+        chain = select(AuditSession.id, AuditSession.source_audit_id).where(
+            AuditSession.id == audit_id, AuditSession.created_by == owner_id).cte("lineage", recursive=True)
+        chain = chain.union(select(AuditSession.id, AuditSession.source_audit_id).join(
+            chain, AuditSession.id == chain.c.source_audit_id).where(AuditSession.created_by == owner_id))
+        statement = (select(AuditSession.id, AuditSession.created_at, Assessment.wave,
+                            Workstation.ram_gb, Workstation.cpu_cores, Workstation.disk_gb, Workstation.department)
+                     .join(chain, AuditSession.id == chain.c.id)
+                     .join(Workstation, Workstation.audit_session_id == AuditSession.id)
+                     .outerjoin(Assessment, Assessment.workstation_id == Workstation.id)
+                     .where(Workstation.workstation_ext_id == station)
+                     .order_by(AuditSession.created_at.desc(), AuditSession.id.desc()).limit(50))
+        return [dict(row) for row in self.db.execute(statement).mappings()]
+
     def history(self, owner_id: int | None = None, *, include_shared: bool = False) -> list[AuditSessionListItem]:
         statement = select(AuditSession)
         if owner_id is not None:

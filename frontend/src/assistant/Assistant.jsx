@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { apiFetch } from '../api';
+import {AnswerText, CopyAnswer, Chats} from './ChatExtras';
 import Icon from '../Icon';
 import InventoryPanel from './InventoryPanel';
 import ChangeProposal from './ChangeProposal';
@@ -10,7 +11,7 @@ import { checkDocuments } from './documents.mjs';
 import MaterialsPanel from './MaterialsPanel';
 // Reused from Sinoniks workspace/file-drop.mjs (b879241).
 import { registerFileDrop } from './file-drop.mjs';
-import { request, diagramAuth } from './client';
+import { request, diagramAuth, streamAnswer } from './client';
 import { randomId } from './requestId';
 import MapEvidence from './MapEvidence';
 import PlanProposal from './PlanProposal';
@@ -59,12 +60,15 @@ function Questions({ questions, owner, chat, revision, onSend, busy }) {
   </form>;
 }
 
-export default function Assistant({ owner, onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading, showcase, onPrivacySettings }) {
+export default function Assistant({ handoff, owner, onAuditChanged, currentSessionId, auditSessions, onUpload, canEdit, uploading, showcase, onPrivacySettings }) {
   const [status, setStatus] = useState(null);
   const [chats, setChats] = useState([]);
   const [active, setActive] = useState(null);
   const [turns, setTurns] = useState([]);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(handoff?.prompt || '');
+  const [showChats,setShowChats]=useState(false);
+  const [scrolled,setScrolled]=useState(false);
+  const [allowOld,setAllowOld]=useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -73,7 +77,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const [mapSelection, setMapSelection] = useState(null);
   const [resultsOpen, setResultsOpen] = useState(false);
   const [animatedAnswer, setAnimatedAnswer] = useState(null);
-  const [draftAuditId, setDraftAuditId] = useState(null);
+  const [draftAuditId, setDraftAuditId] = useState(handoff?.id ?? null);
   const [auditToAttach, setAuditToAttach] = useState('');
   const [attaching, setAttaching] = useState(false);
   const [planRefresh, setPlanRefresh] = useState(0);
@@ -83,6 +87,9 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const [transferTurn, setTransferTurn] = useState(null);
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const [documents, setDocuments] = useState([]);
+  const [feedback,setFeedback]=useState({});
+  const [lastContext,setLastContext]=useState(null);
+  const [options,setOptions]=useState(()=>{try{return JSON.parse(sessionStorage.getItem('context:'+owner)) || {}}catch{return {}}});
   const [progress, setProgress] = useState('');
   const [materialsRevision, setMaterialsRevision] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -100,8 +107,10 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   const selectedRevision = diagrams.find(turn => turn.id === revision) || diagrams.at(-1);
   const mapWorkstation = mapSelection?.turnId === selectedRevision?.id ? mapSelection?.workstation : undefined;
   const latestAnswer = turns.findLast(turn => turn.response);
-  const newChatAudit = draftAuditId ?? (showcase ? currentSessionId : null);
+  const newChatAudit = draftAuditId ?? (showcase || handoff ? currentSessionId : null);
   const attachedAudit = active ? selectedChat?.audit_session_id ?? null : newChatAudit;
+  const limitedDocs = options.documents===false;
+  const mismatch = allowOld!==currentSessionId && !!currentSessionId && !!active && currentSessionId !== attachedAudit;
   const useRegistryModel = Boolean(attachedAudit && status?.registry_model_access && status?.registry_model_available);
   const transfer = transferTurn?.base_audit_id === attachedAudit && turns.some(turn=>turn.id===transferTurn.id) ? transferTurn.condition_suggestions : null;
   const hasSide = Boolean(active || selectedRevision || register.audit_id);
@@ -125,7 +134,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       const data = await request(`/conversations/${id}`);
       if (activeRef.current !== id) return;
       if (id !== active) setDocuments([]);
-      setActive(id); setTurns(data.turns); setAnimatedAnswer(null);
+      setAllowOld(false); setActive(id); setTurns(data.turns); setAnimatedAnswer(null);
       void loadRegister(id).catch(failure => setError(failure.message));
       setChats(old => old.map(chat => chat.id === id ? data.conversation : chat));
       sessionStorage.setItem(storageKey, id); setRevision(''); setInlineRevision(undefined); setMaterialsOpen(false);
@@ -139,7 +148,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       if (!live) return;
       setStatus(connection); setChats(list);
       const saved = sessionStorage.getItem(storageKey);
-      if (saved && list.some(chat => chat.id === saved)) void open(saved);
+      if (!handoff?.shared && saved && list.some(chat => chat.id === saved)) void open(saved);
       else setLoading(false);
     }).catch(failure => { if (live) { setError(failure.message); setLoading(false); } });
     return () => { live = false; abort.current?.abort(); };
@@ -204,6 +213,10 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
     (answer || bottom.current)?.scrollIntoView({ behavior: 'instant', block: answer ? 'start' : 'end' });
   }, [turns, busy]);
 
+  useEffect(()=>{
+    if (feedback.draft && !scrolled) bottom.current?.scrollIntoView({block:'end'});
+  },[feedback.draft,scrolled]);
+
   useEffect(() => {
     if (!active || busy || !turns.some(turn => turn.status === 'pending')) return;
     const timer = setInterval(async () => {
@@ -223,7 +236,8 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
   };
 
   const send = async (text, cloudTask = null, departmentMove = null, clarification = null, attachments = []) => {
-    if (!text.trim() || busy || uploading || attaching || loading || !status?.configured || (showcase && !active && !newChatAudit)) return;
+    if (attachments.length && limitedDocs) {setError('Разрешите поиск по документам в настройках контекста или открепите файлы.');return;}
+    if (mismatch || !text.trim() || busy || uploading || attaching || loading || !status?.configured || (showcase && !active && !newChatAudit)) return;
     setBusy(true); setError(''); if (!cloudTask) setDraft('');
     const controller = new AbortController(); abort.current = controller;
     let chatId = active;
@@ -250,7 +264,12 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       const pending = { id: requestId, request_id: requestId, prompt: text, status: 'pending' };
       setTurns(old => [...old, pending]);
       const registryModel = useRegistryModel && !cloudTask && !departmentMove;
-      const result = await request(`/conversations/${chatId}/turns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ request_id: requestId, material_ids: materialIds.size ? [...materialIds] : undefined, message: text, cloud_task: cloudTask, department_move: departmentMove, clarification, registry_model: registryModel }), signal: controller.signal });
+      const url = `/conversations/${chatId}/turns`;
+      const config = {method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
+        body:JSON.stringify({request_id:requestId, context:options, material_ids:materialIds.size?[...materialIds]:undefined,
+          message:text,cloud_task:cloudTask,department_move:departmentMove,clarification,registry_model:registryModel})};
+      if(registryModel)setLastContext({audit:attachedAudit,options,files:materialIds.size});
+      const result = registryModel ? await streamAnswer(url,config,event=>setFeedback(event)) : await request(url,config);
       if (activeRef.current !== chatId) return;
       if (attachments.length && result.status !== 'failed') setDocuments([]);
       if (attachments.length && result.status === 'failed') setDraft(text);
@@ -265,7 +284,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
       if (chatId) {
         try { const data = await request(`/conversations/${chatId}`); if (activeRef.current === chatId) setTurns(data.turns); } catch { /* Keep locally visible input. */ }
       }
-    } finally { setProgress(''); setBusy(false); abort.current = null; }
+    } finally { setFeedback({}); setProgress(''); setBusy(false); abort.current = null; }
   };
 
   const download = async (turn = selectedRevision, workstation) => {
@@ -293,6 +312,12 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
     void send(`По материалам: ${query}`);
   }
 
+  function useCurrent(){
+    fresh();
+    setDraftAuditId(currentSessionId);
+    setAllowOld(false);
+  }
+
   return <div ref={workspace} className={`assistant-workspace${showResults ? ' results-open' : ''}`}>
     {dragging && <div className="register-drop-hint" role="status">{!busy && !uploading && !attaching && !loading ? 'Отпустите документы или один реестр CSV/XLSX' : 'Загрузка сейчас недоступна'}</div>}
     <div className="dialogue-column">
@@ -313,21 +338,32 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
           <Icon name="panelRight"/><span>Результаты</span>
         </button>}
       </div>
-      <div className="dialogue-stream" aria-busy={loading}>
+      <div className="chat-context">
+        <button type="button" className="text-button" disabled={busy||attaching||loading} onClick={()=>setShowChats(true)}>Диалоги</button>
+        <span>{attachedAudit?'Проверка №'+attachedAudit:'Без реестра'}</span>
+        <button type="button" className="text-button chat-privacy" onClick={onPrivacySettings}>{status?.privacy_mode?'Конфиденциально':useRegistryModel&&status?.registry_model_external?'Внешняя модель':'Режим данных'}</button>
+      </div>
+      {showChats&&<Chats owner={owner} chats={chats} active={active} close={()=>setShowChats(false)} open={open}
+        renamed={row=>setChats(old=>old.map(c=>c.id===row.id?row:c))}/>}
+      {mismatch&&<div className="chat-conflict" role="status">
+        В обзоре проверка №{currentSessionId}. В диалоге {attachedAudit?'№'+attachedAudit:'нет реестра'}.
+        <div className="planning-tools"><button disabled={busy||attaching||loading} className="text-button" onClick={useCurrent}>Новый чат по №{currentSessionId}</button>
+        <button className="text-button" onClick={()=>{setAllowOld(currentSessionId);if(handoff?.prompt===draft)setDraft('');}}>Продолжить прежний</button></div></div>}
+      {handoff?.shared&&!active&&<p>Общая проверка доступна только для просмотра. Реестр к чату не подключён.</p>}
+      <div className="dialogue-stream" aria-busy={loading} onScroll={e=>{const el=e.currentTarget;setScrolled(el.scrollHeight-el.scrollTop-el.clientHeight>160);}}>
         {loading ? <div className="chat-skeleton" role="status" aria-label="Загружаем диалоги"><span/><span/><span/></div> : !turns.length && <div className="assistant-empty">
           <div className="assistant-sign"><Icon name="chat"/></div>
           <h2>С чего начнём переход?</h2>
           <p>Расскажите о подразделении и программах. Вместе уточним условия, разберём ограничения и построим схему перехода.</p>
           <div className="suggestion-list">{suggestions.map(([title, prompt]) => <button key={title} onClick={() => { setDraft(prompt); composer.current?.focus(); }}><span>{title}</span><Icon name="arrow"/></button>)}</div>
-          <p className="start-note">Можно начать без реестра. Оценка рабочих мест появится после его загрузки и проверки.</p>
+          <p className="start-note">{attachedAudit?'Реестр подключён. Выберите задачу или напишите свой вопрос.':'Реестр и документы можно добавить через скрепку.'}</p>
         </div>}
         {turns.map(turn => <div className="dialogue-turn" key={turn.id}>
           <div className="user-message"><span className="sr-only">Вы:</span>{turn.prompt}</div>
           {turn.response && <article className="assistant-message">
             <div className="message-author"><span className="answer-mark"><Icon name="chat"/></span>Ассистент миграции</div>
             <div className={animatedAnswer === turn.id ? 'answer-prose answer-reveal' : 'answer-prose'}>
-              {turn.response.message.split(/\n{2,}/).map((paragraph, index) =>
-                <p key={index} style={{'--answer-delay': `${Math.min(index, 4) * 55}ms`}}>{paragraph}</p>)}
+              <AnswerText message={turn.response.message}/>
             </div>
             {turn.response.diagram && <section className="chat-diagram-card" id={`chat-diagram-${turn.id}`} aria-label={`Схема миграции, версия ${diagramVersions.get(turn.id)}`}>
               <div className="chat-diagram-header">
@@ -358,10 +394,16 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
               onSaved={() => { setPlanRefresh(n => n + 1); setSideView('plan'); setPlanView('steps'); }}/>}
             {turn.condition_suggestions && turn.base_audit_id===attachedAudit && <button className="ghost-btn" type="button" onClick={()=>{setTransferTurn(turn);setSideView('plan');setPlanView('steps');toggleResults(true);}}>Перенести уточнения в план</button>}
             <TurnSources chatId={active} turn={turn}/>
+            <div className="answer-tools"><CopyAnswer text={turn.response.message}/>
+              <button className="text-button" disabled={busy} onClick={()=>{setDraft(turn.prompt);returnToComposer();}}>Изменить вопрос</button>
+              <button className="text-button" disabled={busy||mismatch||!!draft.trim()||!!documents.length} onClick={()=>send(turn.prompt)}>Спросить снова</button>
+            </div>
           </article>}
           {turn.status === 'failed' && <div className="turn-error"><span>Ответ не завершён. Сообщение сохранено.</span><button onClick={() => send(turn.prompt, null, null, null, draft === turn.prompt ? documents : [])} disabled={busy}>Повторить запрос</button></div>}
         </div>)}
-        {(busy || turns.some(turn => turn.status === 'pending')) && <p className="answer-progress" role="status"><span className="answer-dots" aria-hidden="true"><i/><i/><i/></span>Готовим ответ…</p>}
+        {busy&&feedback.draft&&<p className="provisional"><strong>Черновик ответа</strong>{feedback.draft}</p>}
+        {(busy || turns.some(turn => turn.status === 'pending')) && <p className="answer-progress" role="status"><span className="answer-dots" aria-hidden="true"><i/><i/><i/></span>{feedback.stage || (feedback.draft?'Проверяю ответ':'Готовим ответ')}…</p>}
+        {scrolled&&<button className="jump-end ghost-btn" onClick={()=>bottom.current?.scrollIntoView({block:'end',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}>К последнему ответу</button>}
         <div ref={bottom}/>
       </div>
       <div className="composer-area">
@@ -371,7 +413,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
           <span className="model-disclosure-short">Запрос и данные проверки передаются внешней модели.</span>
         </p>}
         {!useRegistryModel && status?.mode === 'offline' && <p className="context-note model-disclosure">
-          {status.registry_model_available ? 'Чтобы задать вопрос модели, разрешите анализ реестра в настройках.' : 'Сейчас доступны поиск по материалам и команды для правок реестра.'}
+          {status.privacy_mode?'Модели отключены. Поиск по документам работает внутри системы.':status.registry_model_available ? 'Чтобы задать вопрос модели, разрешите анализ реестра в настройках.' : 'Сейчас доступны поиск по материалам и команды для правок реестра.'}
         </p>}
         {status?.cloud_available && <div className="cloud-action"><button type="button" className="ghost-btn" disabled={busy || uploading} onClick={() => void send('Запросить общие рекомендации по переходу', 'plan')}>Запросить общие рекомендации</button><p className="context-note">Учебный режим. Провайдер получает тип общей задачи. Запрос не использует реестр, переписку или файлы.</p></div>}
         {materialsOpen && <AttachmentDialog chatId={active} files={documents} onSelect={setDocuments}
@@ -390,6 +432,18 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
           {canEdit && <label className="attachment-upload">{uploading ? 'Загружаем…' : 'Загрузить реестр'}<input type="file" accept=".csv,.xlsx" aria-label="Прикрепить реестр CSV или XLSX" onChange={event => {const file = event.target.files[0]; event.target.value = ''; setMaterialsOpen(false); void handleUpload(file);}} disabled={busy || uploading || attaching}/></label>}
           {canEdit && <a href="/templates/workstations.csv" download>Шаблон реестра CSV</a>}
           </div>
+          <details className="context-options"><summary>Что доступно ассистенту</summary>
+            <p>При подключённой модели отправляются ваш вопрос и сводка проверки. Отключённые категории не добавляются отдельно. Сведения могут повторяться в переписке или самом вопросе.</p>
+            {Object.entries({history:'История диалога и условия',documents:'Фрагменты документов',rows:'Строки рабочих мест',rules:'Правила ПО и причины ограничений'}).map(([key,label])=>
+              <label key={key}><input type="checkbox" checked={options[key]!==false} onChange={e=>{
+                const value={...options,[key]:e.target.checked};setOptions(value);
+                try{sessionStorage.setItem('context:'+owner,JSON.stringify(value));}catch{setError('Настройки действуют до закрытия чата.');}
+              }}/>{label}</label>)}
+            {lastContext&&<p>Настройки последнего запроса к модели в открытом окне · №{lastContext.audit}. Разрешены {['сводка',
+              lastContext.options.rows!==false&&'строки ПК',lastContext.options.rules!==false&&'правила',
+              lastContext.options.history!==false&&'история',lastContext.options.documents!==false&&(lastContext.files?'файлы ('+lastContext.files+')':'поиск в базе')].filter(Boolean).join(', ')}.</p>}
+            <p>Выбор действует в этой вкладке. Полностью отключить модели можно в настройках конфиденциальности.</p>
+          </details>
         </AttachmentDialog>}
         <form className="message-composer" onSubmit={e => { e.preventDefault(); void send(draft, null, null, null, documents); }}>
           <AttachmentTray files={documents} busy={busy} progress={progress} remove={entry => setDocuments(old => old.filter(row => row !== entry))}/>
@@ -401,7 +455,7 @@ export default function Assistant({ owner, onAuditChanged, currentSessionId, aud
           <textarea ref={composer} id="migration-message" rows={1} placeholder="Напишите сообщение…" value={draft} onChange={e => setDraft(e.target.value)} maxLength={6000} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft, null, null, null, documents); } }}/>
           <button className={busy ? 'send-button is-stop' : 'send-button'} type={busy ? 'button' : 'submit'}
             aria-label={busy ? 'Остановить ожидание' : 'Отправить сообщение'} title={busy ? 'Остановить ожидание' : 'Отправить сообщение'}
-            disabled={!busy && (!draft.trim() || !status?.configured || uploading || attaching || loading || (showcase && !active && !newChatAudit))}
+            disabled={!busy && (mismatch || !draft.trim() || !status?.configured || uploading || attaching || loading || (showcase && !active && !newChatAudit))}
             onClick={busy ? () => abort.current?.abort() : undefined}><Icon name={busy ? 'stop' : 'send'}/></button>
         </form>
         <p className="assistant-footnote">Enter — отправить, Shift + Enter — новая строка. Правки нужно подтвердить.</p>
