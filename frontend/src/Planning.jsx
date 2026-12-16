@@ -142,13 +142,13 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
     {error && <p role="alert">{error}</p>}
     {loading && <p role="status">Обновляем расчёты…</p>}
     {variants.length>0 && <section><h3>Сравнение вариантов</h3>
-      <p>Сохраняются последние пять вариантов этой проверки. Выберите строку для подробного расчёта.</p>
+      <p>Храним пять последних вариантов этой проверки. В пределах бюджета выбираем наибольший прирост первой волны, при равенстве — меньшие расходы.</p>
       <label className="scenario-budget">Бюджет на все ПК, ₽
         <input type="number" min="0" step="0.01" placeholder="Введите сумму" value={budget} onChange={e=>setBudget(e.target.value)}/>
       </label>
       {budget && <p role="status">{best?
         <><strong>{best.label}</strong> · Прирост первой волны на {best.gain} ПК за {money(best.total/100)} ₽.</>:
-        'В бюджете нет вариантов с приростом первой волны. Нужна цена за ПК и неизменные требования.'}</p>}
+        'Среди вариантов с указанной ценой и прежними требованиями нет прироста в пределах бюджета.'}</p>}
       {variants.map(v=><button key={JSON.stringify(v.form)} disabled={busy||!!saved} className="wave-record" onClick={()=>{setForm(v.form);setPrice(v.price);run(false,v.form,v.price);}}>
         <span>{v.label}</span><span>Готовы {v.before[0]} → {v.after[0]}</span>
         <span>{v.count} ПК с изменениями {v.total!==null?' · '+money(v.total/100)+' ₽':''}</span></button>)}
@@ -259,7 +259,7 @@ function Results({source,rows,tasks,plan,store,state}){
   return <section className="prep-task">
     <h3>Что изменилось с проверки №{source}</h3>
     <p>Задач со статусом «Проверено» в прошлом плане — {previous.groups.filter(t=>previous.plan[t.name]?.status==='Проверено').length} из {previous.groups.length}.
-      Снято по повторной проверке — {diff.results.filter(t=>!t.unknown.length&&!t.remaining.length).length} из {diff.results.length}.</p>
+      Задач, по которым все ПК готовы, — {diff.results.filter(t=>t.clear.length===t.ids.size).length} из {diff.results.length}.</p>
     {diff.results.map(task=><details key={task.name}>
       <summary>{task.dept} · {task.action} Замечание осталось на {task.remaining.length} из {task.ids.size} ПК{task.unknown.length>0&&" · без сравнения "+task.unknown.length}</summary>
       {task.before?.owner&&<p>Ответственный в исходном плане — {task.before.owner}</p>}

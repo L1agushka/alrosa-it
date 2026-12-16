@@ -271,7 +271,7 @@ function Workspace({ token, onLogout }) {
     const [toolsOpen,setToolsOpen]=useState(null);
     const [handoff,setHandoff] = useState(null);
     function askAssistant(row) {
-        const prompt = row ? `Почему у ${row.id} статус «${row.status}»? Что проверить перед переходом?` :
+        const prompt = row ? `Почему у рабочего места «${row.id}» статус «${row.status}»? Что проверить перед переходом?` :
             ({waves:'Как увеличить первую волну? Какие ограничения стоит устранить в первую очередь?',
               report:'Подготовь краткую сводку по волнам и приоритетным действиям для руководителя.',
               dashboard:'Что сильнее всего задерживает переход и в каких подразделениях?',
