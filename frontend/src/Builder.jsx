@@ -43,7 +43,7 @@ function Board({row,info,focus}){
         <text x="213" y="202" fill={color('disk')}>Диск</text>
       </g>
     </svg>
-    <figcaption>{parts.filter(([key])=>row[key]<info.required[key]).map(([,label])=>'Ниже нормы · '+label.split(',')[0]).join(' · ')||'Оборудование соответствует требованиям'}</figcaption>
+    <figcaption>{parts.some(([k])=>row[k]<info.required[k])&&'Ниже минимума — '}{parts.filter(([key])=>row[key]<info.required[key]).map(([,label])=>label.split(',')[0]).join(', ')||'Оборудование соответствует требованиям'}</figcaption>
   </figure>;
 }
 
@@ -110,13 +110,15 @@ export default function Builder({rows,audit,initial,onSaved,onCompare,onAsk}){
   const change=(key,value)=>setTargets({...values,[key]:value});
   return <section className="upgrade">
     <fieldset disabled={busy}>
-      <div className="up-tools">
+      <div className={auto?'up-budget-title':'up-tools'}>
+        {auto?<h2>Подбор по бюджету</h2>:<>
         <label>Подразделение<select value={department} disabled={auto} onChange={e=>{
           const d=e.target.value;setDepartment(d);pick(rows.find(r=>!d||r.department===d).id);
         }}><option value="">Все отделы</option>{[...new Set(rows.map(r=>r.department))].sort().map(d=><option key={d}>{d}</option>)}</select></label>
         <label>Рабочее место<select value={station} disabled={auto} onChange={e=>pick(e.target.value)}>
           {rows.filter(r=>!department||r.department===department).map(r=><option key={r.id} value={r.id}>{r.id} · {r.department}</option>)}
         </select></label>
+        </>}
         <button type="button" className="ghost-btn" aria-pressed={auto} onClick={()=>setScope(auto?'single':'budget')}>
           {auto?'Вернуться к ПК':'Подобрать по бюджету'}</button>
       </div>
@@ -152,12 +154,15 @@ export default function Builder({rows,audit,initial,onSaved,onCompare,onAsk}){
       {options&&!info&&!error&&<p role="status">Проверяем оборудование и программы…</p>}
       {info&&<div className="up-result" aria-live="polite">
         <div className="up-head">
-          <h3>{auto?'Подобрано ПК · '+preview.changes.length+' из '+info.eligible:station+' · Волна '+info.before+' → '+info.after+' · '+wave[info.after]}</h3>
+          <h3>{auto?'Подбор по реестру · '+preview.changes.length+' из '+info.eligible+' подходящих ПК':
+            <>{station} · <span className="up-wave">{info.before===info.after?'Волна '+info.before:'Волна '+info.before+' → '+info.after}</span> · {wave[info.after]}</>}</h3>
           <strong>{rub(info.cost)}</strong>
         </div>
-        {!auto&&info.reasons.length>0&&<details open><summary>Останется после замены · {station}</summary>
+        {!auto&&info.reasons.length>0&&<details open><summary>{preview.changes.length?'Ограничения после замены':'Что мешает переходу'} · {station}</summary>
           <ul>{info.reasons.map((reason,i)=><li key={i}>{reason}</li>)}</ul></details>}
-        <p>Первая волна по реестру <b>{preview.before[0]} → {preview.after[0]}</b> · {auto?'Остаток '+rub(+budget-info.cost):'Изменится ПК · '+preview.changes.length}</p>
+        {auto&&<div className="up-meter"><progress aria-label="Расходы в пределах бюджета" max={+budget||1} value={info.cost}/>
+          <span>Из {rub(+budget)}</span></div>}
+        <p>Первая волна по реестру <b>{preview.before[0]} → {preview.after[0]}</b> · {auto?'Остаток '+rub(+budget-info.cost):'ПК с изменениями: '+preview.changes.length}</p>
         {preview.changes.length>0?<details><summary>Список изменений</summary>
           {preview.changes.map(item=><p key={item.id}><b>{item.id}</b> · {rub(item.cost)} · Волна {item.before} → {item.after}<br/>
             {parts.filter(([k])=>machines.get(item.id)[k]!==item.hardware[k]).map(([k,label])=>label+' '+machines.get(item.id)[k]+' → '+item.hardware[k]).join(' · ')}
@@ -165,10 +170,10 @@ export default function Builder({rows,audit,initial,onSaved,onCompare,onAsk}){
         </details>:<p>{auto?'При этих ценах и ограничениях нет подходящих ПК в бюджете.':'Характеристики останутся прежними.'}</p>}
         <div className="up-actions">
           {preview.changes.length>0&&<button className="primary-btn" onClick={()=>saved?onCompare():submit(false)}>{saved?'Открыть сравнение':'Сохранить в сценарии'}</button>}
-          <button className="ghost-btn" onClick={()=>onAsk('Объясни прогноз модернизации '+(auto?'по всему реестру':station)+' по проверке №'+audit.id+'. Изменится ПК: '+preview.changes.length+', расходы '+rub(info.cost)+', первая волна '+preview.before[0]+' → '+preview.after[0]+'. '+(auto?'Бюджет '+rub(+budget):'После замены: ОЗУ '+info.proposed.ram+' ГБ, ядер '+info.proposed.cores+', диск '+info.proposed.disk+' ГБ.')+' Что ещё проверить? Не меняй реестр.')}>Обсудить с ассистентом</button>
+          <button className="ghost-btn" onClick={()=>onAsk('Объясни прогноз модернизации '+(auto?'по всему реестру':station)+' по проверке №'+audit.id+'. Изменится ПК: '+preview.changes.length+', расходы '+rub(info.cost)+', первая волна '+preview.before[0]+' → '+preview.after[0]+'. '+(auto?'Бюджет '+rub(+budget)+'. В расчёте только ПК, которые перейдут в первую волну':'После замены: ОЗУ '+info.proposed.ram+' ГБ, ядер '+info.proposed.cores+', диск '+info.proposed.disk+' ГБ.')+' Что ещё проверить? Не меняй реестр.')}>Обсудить с ассистентом</button>
         </div>
         {preview.changes.length>0&&<details><summary>Оборудование уже обновлено</summary>
-          <p>Создадим новую проверку для {preview.changes.length} ПК с изменениями. Остальные строки и исходный снимок сохранятся.</p>
+          <p>В новой проверке обновим характеристики выбранных ПК ({preview.changes.length}). Остальные строки и исходный снимок сохранятся.</p>
           <button className="ghost-btn" onClick={()=>submit(true)}>Подтвердить и пересчитать</button>
         </details>}
       </div>}

@@ -54,3 +54,8 @@
   .up-actions button { width:100%; min-height:44px; }
   .up-head { align-items:start; flex-direction:column; }
 }
+
+.up-budget-title,.up-meter { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.up-meter progress { flex:1; min-width:120px; height:12px; accent-color:var(--ice); }
+.up-meter span { color:var(--muted); }
+.up-result .up-wave { white-space:nowrap; color:inherit; }
