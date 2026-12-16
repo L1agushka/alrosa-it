@@ -84,7 +84,9 @@ export function DiagramViewer({ auth, chatId, revisionId, workstation, onExpired
       const parsed = parse(raw.scene);
       if (live) {
         setScene(parsed);
-        const overview = parsed.pages.findIndex(page => page.id === (workstation ? 'decision-place' : 'decision-overview'));
+        const forecast = parsed.pages.find(page => page.id === 'migration' && page.title.startsWith('Прогноз по проверке №'));
+        const preferred = workstation ? 'decision-place' : forecast?.id ?? 'decision-overview';
+        const overview = parsed.pages.findIndex(page => page.id === preferred);
         setIndex(overview >= 0 ? overview :
           parsed.pages[0].id === 'migration-map' && window.matchMedia('(max-width: 760px)').matches ? 1 : 0);
         setZoom(1); setPan({ x: 0, y: 0 });
