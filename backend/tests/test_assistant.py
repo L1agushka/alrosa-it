@@ -709,6 +709,8 @@ def test_attachment_selection_uses_exact_versions_and_only_this_chat(assistant, 
                                                   'material_ids': ids})
 
     result = ask([versions[0]['id']]).json()
+    assert not result['response']['diagram']
+    assert 'Печать: первая' in result['response']['message']
     assert [item['excerpt'] for item in result['material_sources']] == ['Печать: первая']
     broad = client.post(base + '/turns', json={'request_id': str(uuid4()), 'message': 'Сравни документы',
                                                 'material_ids': [item['id'] for item in versions]}).json()

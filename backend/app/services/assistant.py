@@ -468,10 +468,16 @@ class AssistantService:
                                            Place.from_row(earlier[name]) if name in earlier else None)
                 answer = answer.model_copy(update={"message": message, "questions": []})
             if command.material_ids or command.message.casefold().startswith("по материалам:"):
-                message = "Нашёл подходящие фрагменты в материалах проекта. Откройте источники под ответом." if citations else "В материалах проекта ничего подходящего не нашлось. Уточните название программы или условия."
-                if command.material_ids:
-                    message = "Откройте фрагменты под ответом. Для файлов без совпадений показано начало документа."
-                answer = answer.model_copy(update={"message": message, "questions": []})
+                if citations:
+                    excerpts = []
+                    for hit in citations:
+                        text = hit["excerpt"].strip()
+                        preview = text[:360].rstrip() + "…" if len(text) > 360 else text
+                        excerpts.append(f'{hit["name"]} · строка {hit["line"]}\n«{preview}»')
+                    message = "\n\n".join(excerpts)
+                else:
+                    message = "В материалах проекта ничего подходящего не нашлось. Уточните название программы или условия."
+                answer = MigrationAnswer(message=message)
             with self.work:
                 turn, created = self.repository.reserve(id_, owner_id, str(command.request_id), command.message,
                     Decimal(0), Decimal(str(settings.assistant_budget_usd)), chat.audit_session_id)
