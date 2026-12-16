@@ -86,3 +86,19 @@ test('Document comparison matches only equivalent contexts with unambiguous quan
   assert.equal(changedLimits([rows('8 ГБ','16 ГБ'),rows('32 ГБ')]).length,0);
   assert.equal(materialDate('2026-12-16T00:00:00+00:00'),materialDate('2026-12-16T00:00:00Z'));
 });
+
+import { changeScenario, readinessDelta } from './scenarioOptions.mjs';
+
+test('Changing scope cannot reuse a hidden software replacement', () => {
+  const form = {department:'Office',software:'CAD',replacement:'NewCAD',ram:'16'};
+  for (const [key,value] of [['department','IT'],['software',''],['software','Other']]) {
+    const next=changeScenario(form,key,value);
+    assert.equal(next.replacement,'');
+    assert.equal(next.ram,'16');
+    assert.equal(next.software,key==='department'?'':value);
+  }
+});
+
+test('First-wave gains and losses are separate even when the total stays flat', () => {
+  assert.deepEqual(readinessDelta([{before:2,after:1},{before:1,after:3},{before:1,after:1}]),{entered:1,left:1});
+});

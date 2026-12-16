@@ -408,8 +408,12 @@ def test_prompt_edit_preview_apply_and_idempotency(editable):
     path=f'/api/v1/assistant/conversations/{id_}/changes/{turn}'
     preview = client.get(path).json()
     assert preview['affected_rows'] == 2
+    assert sum(preview["impact"]["before"]) == sum(preview["impact"]["after"]) == 2
+    stale = client.post(path, json={"expected_base_audit_id":base,"expected_impact":"0"*64})
+    assert stale.status_code == 409
+    assert client.get(path).json()["impact"] == preview["impact"]
     assert preview['sample'][0]['fields'] == [{'field':'ram_gb','before':8,'after':16}]
-    result = client.post(path,json={'expected_base_audit_id':base})
+    result = client.post(path,json={'expected_base_audit_id':base,'expected_impact':preview['impact']['token']})
     assert result.status_code == 200,result.text
     new_id=result.json()['audit_id']
     assert new_id != base
@@ -784,3 +788,22 @@ def test_stream_only_exposes_message():
         assert events == [{"draft":message}]
     finally:
         sink.reset(token)
+
+
+def test_proposal_scopes_are_stable_and_unambiguous():
+    from app.domain.errors import AuditError
+    rows = (InventoryItem("A","Office",8,4,100,(),"Alex"), InventoryItem("B","IT",8,4,100,(),"Alex"))
+
+    def change(selector, **updates):
+        return InventoryChange(reason="Test", selector=selector, updates=updates)
+
+    moved = change({"department":"Office"},department="IT")
+    ram = change({"department":"IT"},ram_gb=16)
+    updated, _ = propose(rows,[moved,ram])
+    assert [(r.department,r.ram_gb) for r in updated] == [("IT",8),("IT",16)]
+    for commands in ([change({"user_fullname":"Alex"},ram_gb=16)],
+                     [change({"department":"Office","workstation_ids":["A","B"]},ram_gb=16)],
+                     [ram,change({"workstation_ids":["B"]},ram_gb=32)],
+                     [change({"department":"IT"},installed_software=["App;Second"])]):
+        with pytest.raises(AuditError):
+            propose(rows,commands)

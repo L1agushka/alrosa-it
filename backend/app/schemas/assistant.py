@@ -251,6 +251,7 @@ class TurnRead(BaseModel):
 
 
 class ApplyChanges(StrictModel):
+    expected_impact: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     expected_base_audit_id: int = Field(gt=0)
     employee_names: dict[str, Annotated[str, Field(max_length=255, pattern=r"^[^\x00-\x1f\x7f]*$")]] = Field(default_factory=dict, max_length=5)
     policy_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")

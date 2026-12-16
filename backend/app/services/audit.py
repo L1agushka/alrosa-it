@@ -1,6 +1,7 @@
 """Audit use cases: orchestration and transaction boundary, without SQL or HTTP."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 
 from ..domain.audit import CURRENT_RULES_VERSION, Evaluation, InventoryItem, evaluate
 from ..domain.errors import AuditError
@@ -107,6 +108,19 @@ def upload_projection(result: Evaluation) -> WorkstationUploadResult:
     )
 
 
+def impact_token(results: tuple[Evaluation, ...]) -> str:
+    signature = sha256()
+    for row in sorted(results, key=lambda r: r.item.workstation_id):
+        signature.update(repr((row.item.workstation_id, row.wave, row.score,
+                               row.hardware_issues, row.software_issues)).encode())
+    return signature.hexdigest()
+
+
+def assess_items(context, items) -> tuple[Evaluation, ...]:
+    return tuple(evaluate(item, context.group_targets[item.department], context.policies[item.department],
+                          context.catalogs[context.group_targets[item.department].id]) for item in items)
+
+
 class AuditService:
     def __init__(self, uow: AuditUnitOfWork):
         self.uow = uow
@@ -137,20 +151,15 @@ class AuditService:
         with self.uow:
             return self.stage_import(command, items)
 
-    def stage_import(self, command: ImportAudit, items: tuple[InventoryItem, ...], *, source_audit_id: int | None = None) -> AuditUploadResponse:
+    def stage_import(self, command: ImportAudit, items: tuple[InventoryItem, ...], *, source_audit_id: int | None = None,
+                     expected_impact: str | None = None) -> AuditUploadResponse:
         """Stage inside a caller-owned transaction when composing use cases."""
         context = self.uow.audits.load_context(
             command.target_os, {item.department for item in items}, command.creator_id,
         )
-        results = tuple(
-            evaluate(
-                item,
-                context.group_targets[item.department],
-                context.policies[item.department],
-                context.catalogs[context.group_targets[item.department].id],
-            )
-            for item in items
-        )
+        results = assess_items(context, items)
+        if expected_impact and impact_token(results) != expected_impact:
+            raise AuditError("stale_impact", "Результат пересчёта изменился. Обновите предпросмотр.", 409)
         summary = AuditSessionSummary(
             total=len(results),
             ready=sum(r.status == "ready" for r in results),

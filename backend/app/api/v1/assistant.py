@@ -210,7 +210,7 @@ def preview(id_: UUID, turn_id: UUID, app: Service, current: Viewer):
 def apply_changes(id_: UUID, turn_id: UUID, command: ApplyChanges, app: Service,
                   current: Annotated[User, Depends(require_audit_revision)]):
     return app.apply(str(id_), str(turn_id), current.id, current.role.value == "admin",
-                     command.expected_base_audit_id, command.employee_names, command.policy_revision)
+                     command.expected_base_audit_id, command.employee_names, command.policy_revision, command.expected_impact)
 
 
 @router.get("/conversations/{id_}/plan-proposals/{turn_id}")

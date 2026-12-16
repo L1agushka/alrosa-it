@@ -1,3 +1,4 @@
+import { changeScenario, readinessDelta } from './scenarioOptions.mjs';
 import { useEffect, useMemo, useState } from 'react';
 import { mapServerWorkstations, groupTasks, compareTasks } from './preparation.mjs';
 import { apiFetch } from './api';
@@ -81,30 +82,34 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
   const machine = useMemo(()=>new Map(rows.map(r=>[r.id,r])),[rows]);
   function field(key) {
     return {value:form[key],onChange:e=>{
-      setForm({...form,[key]:e.target.value,...(key==='department'?{software:'',replacement:''}:{})});
+      setForm(changeScenario(form,key,e.target.value));
       setPreview(null);setError('');
     }};
   }
-  async function run(confirm) {
+  async function run(confirm, options=form, cost=price) {
     if(busy)return;
+    if(!confirm) setPreview(null);
     setBusy(true);setError('');
     try {
       const command={};
-      for(const [key,val] of Object.entries(form)) if(val.trim())command[key]=['ram','minimum_ram'].includes(key)?Number(val):val.trim();
+      for(const [key,val] of Object.entries(options)) if(val.trim())command[key]=['ram','minimum_ram'].includes(key)?Number(val):val.trim();
+      if(command.software && (!command.replacement || command.replacement.toLowerCase()===command.software.toLowerCase()))
+        throw Error('Укажите другую программу для замены.');
       if(confirm)command.confirm=preview.fingerprint;
       const res=await apiFetch('/api/v1/audit/history/'+audit.id+'/scenario',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)});
       const data=await res.json();
+      if(res.status===409) setPreview(null);
       if(!res.ok)throw Error(data.error?.message||'Проверьте параметры сценария.');
       if(data.saved_id){setSaved(data.saved_id);await onSaved(data.saved_id);}
       else {
         setPreview(data);
-        const label=[form.department||'Все отделы',form.ram&&'ОЗУ до '+form.ram+' ГБ',form.minimum_ram&&'Порог '+form.minimum_ram+' ГБ',
-          form.software&&form.software+' → '+form.replacement].filter(Boolean).join(' · ');
-        setVariants(old=>[{label,form,price,data},...old.filter(v=>v.label!==label)].slice(0,5));
+        const label=[options.department||'Все отделы',options.ram&&'ОЗУ до '+options.ram+' ГБ',options.minimum_ram&&'Порог '+options.minimum_ram+' ГБ',
+          options.software&&options.software+' → '+options.replacement].filter(Boolean).join(' · ');
+        setVariants(old=>[{label,form:options,price:cost,data},...old.filter(v=>v.label!==label)].slice(0,5));
       }
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
-  const newlyReady=preview?.changes.filter(x=>x.before!==1&&x.after===1).length;
+  const {entered,left}=readinessDelta(preview?.changes??[]);
   return <section className="scenario">
     <h2>Что изменится после подготовки</h2>
     <p>Проверка №{audit.id}. Оба варианта рассчитаны по действующим правилам. До подтверждения реестр останется прежним.</p>
@@ -115,22 +120,23 @@ export function Scenarios({audit,rows,onSaved,onPick}) {
         <label>Минимум ОЗУ по правилам, ГБ<input type="number" min="1" max="1048576" placeholder="Только для прогноза" {...field('minimum_ram')}/></label>
         <label>Заменить программу<select {...field('software')}><option value="">Без замены</option>{apps.map(a=><option key={a}>{a}</option>)}</select></label>
         <label>Новая программа<input placeholder={form.software?"Название аналога":"Выберите программу"} required={!!form.software} disabled={!form.software} maxLength={255} {...field('replacement')}/></label>
-        <label>Расходы на один изменённый ПК, ₽<input type="number" min="0" step="0.01" placeholder="Не указаны" value={price} onChange={e=>setPrice(e.target.value)}/></label>
+        <label>Расходы на один изменённый ПК, ₽<input type="number" min="0" step="0.01" placeholder="Не указаны" value={price} onChange={e=>{setPrice(e.target.value);setPreview(null);}}/></label>
       </fieldset>
       <button className="primary-btn" disabled={busy||!!saved||!(form.software||form.ram||form.minimum_ram)}>{busy?'Пересчитываем…':'Рассчитать сценарий'}</button>
     </form>
     {error && <p role="alert">{error}</p>}
-    {variants.length>1 && <section><h3>Сравнение последних вариантов</h3>
-      {variants.map(v=><button key={v.label} disabled={busy} className="wave-record" onClick={()=>{setForm(v.form);setPrice(v.price);setPreview(v.data);}}>
+    {variants.length>0 && <section><h3>Последние расчёты</h3><p>Выберите вариант, чтобы пересчитать его по текущим правилам.</p>
+      {variants.map(v=><button key={v.label} disabled={busy||!!saved} className="wave-record" onClick={()=>{setForm(v.form);setPrice(v.price);run(false,v.form,v.price);}}>
         <span>{v.label}</span><span>Готовы {v.data.before[0]} → {v.data.after[0]}</span>
         <span>{v.data.changes.length} ПК с изменениями {v.price&&!v.form.minimum_ram?' · '+money(v.price*v.data.changes.length)+' ₽':''}</span></button>)}
     </section>}
-    {preview && <section aria-live="polite"><h3>Новых мест в первой волне — {newlyReady}</h3>
+    {preview && <section aria-live="polite"><h3>{preview.changes.length ? 'Первая волна' : 'Сценарий ничего не меняет'}</h3>
+      {preview.changes.length>0 && <p>Войдут {entered} · Выйдут {left} · Всего после пересчёта {preview.after[0]}</p>}
       <p>Изменения затронут {preview.changes.length} из {rows.length} ПК.{price&&!form.minimum_ram&&' Оценка расходов — '+money(price*preview.changes.length)+' ₽.'}</p>
       <div className="scenario-stats">{preview.before.map((n,i)=><span key={i}>{labels[i]} <strong>{n} → {preview.after[i]}</strong></span>)}</div>
-      <details><summary>Изменения и оставшиеся ограничения</summary>
+      {preview.changes.length>0 && <details><summary>Изменения и оставшиеся ограничения</summary>
         {preview.changes.map(r=><button type="button" key={r.id} className="wave-record" onClick={()=>onPick(machine.get(r.id))}>{r.id}<span>Волна {r.before} → {r.after}</span><span>{r.reasons.join(' · ')||'Замечаний нет'}</span></button>)}
-      </details>
+      </details>}
       {form.minimum_ram?<p>Изменение требований используется только для прогноза. Сохранить требования можно в критериях групп.</p>:
         preview.changes.length>0&&<details><summary>Сохранить после фактической модернизации</summary><p>Создадим новую проверку с изменёнными характеристиками. Исходная проверка сохранится.</p>
           <button className="primary-btn" disabled={busy||!!saved} onClick={()=>run(true)}>Подтвердить и создать проверку</button></details>}

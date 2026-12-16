@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from ..domain.audit import LocalRule
 from decimal import Decimal, ROUND_UP
 from uuid import UUID, uuid4
 from ..core.config import settings
@@ -23,7 +24,7 @@ from ..integrations.turn_stream import publish
 from .materials import find_sources, read_material
 from .showcase_knowledge import organization_materials, DEMO_CONTEXT, demo_materials
 from . import registry_assistant
-from .audit import AuditService, ImportAudit, parse_inventory
+from .audit import AuditService, ImportAudit, parse_inventory, assess_items, impact_token
 from ..repositories.audit import AuditUnitOfWork
 
 logger = logging.getLogger(__name__)
@@ -331,14 +332,29 @@ class AssistantService:
             return {"applied_audit_id": turn.applied_audit_id, "affected_rows": 0, "sample": []}
         if not turn.base_audit_id or turn.base_audit_id != chat.audit_session_id:
             raise AuditError("stale_proposal", "Предложение относится к другому снимку реестра. Запросите новое", 409)
-        self.repository.audit_context(turn.base_audit_id, owner_id, admin)
+        base = self.repository.audit_context(turn.base_audit_id, owner_id, admin)
         answer = MigrationAnswer.model_validate(turn.response)
         inventory = self.repository.inventory(turn.base_audit_id)
         if answer.blocker_proposal:
-            _, _, blocker = self._blocker_candidate(answer.blocker_proposal, inventory, owner_id)
-            return {"base_audit_id": turn.base_audit_id, "affected_rows": 0, "blocker": blocker}
-        _, preview = propose(inventory, answer.changes, answer.additions)
-        return {**preview, "base_audit_id": turn.base_audit_id}
+            _, rule, blocker = self._blocker_candidate(answer.blocker_proposal, inventory, owner_id)
+            candidate = inventory
+            preview = {"affected_rows": 0, "blocker": blocker}
+        else:
+            candidate, preview = propose(inventory, answer.changes, answer.additions)
+        command = ImportAudit(inventory_csv(candidate), "assistant_preview.csv", base["target_os"], owner_id)
+        candidate = parse_inventory(command)
+        context = AuditUnitOfWork(self.work.db).audits.load_context(
+            command.target_os, {item.department for item in candidate}, owner_id)
+        if answer.blocker_proposal:
+            group = answer.blocker_proposal.department
+            policy = context.policies[group]
+            new_rule = LocalRule(rule.pattern, rule.status, rule.alternative, rule.note, rule.weight)
+            context.policies[group] = replace(policy, rules=(*policy.rules, new_rule))
+        results = assess_items(context, candidate)
+        before = [base["wave_counts"][f"wave_{w}"] for w in (1, 2, 3)]
+        after = [sum(r.wave == w for r in results) for w in (1, 2, 3)]
+        return {**preview, "base_audit_id": turn.base_audit_id,
+                "impact": {"before": before, "after": after, "token": impact_token(results)}}
 
     def _blocker_candidate(self, proposal: BlockerProposal, inventory, owner_id: int, *, lock: bool = False):
         rows = [item for item in inventory if item.department == proposal.department]
@@ -355,7 +371,8 @@ class AssistantService:
                               "policy_revision": revision(policy.rules)}
 
     def apply(self, id_: str, turn_id: str, owner_id: int, admin: bool, expected_base: int,
-              employee_names: dict[str, str] | None = None, policy_revision: str | None = None) -> dict:
+              employee_names: dict[str, str] | None = None, policy_revision: str | None = None,
+              expected_impact: str | None = None) -> dict:
         with self.work:
             chat = self.repository.owned(id_, owner_id, lock=True)
             turn = self.repository.turn(id_, turn_id)
@@ -385,7 +402,7 @@ class AssistantService:
                 if not affected_rows:
                     raise AuditError("no_changes", "Предложение не меняет значения реестра", 422)
             command = ImportAudit(inventory_csv(items), "assistant_" + turn.id[:8] + ".csv", context["target_os"], owner_id)
-            result = AuditService(AuditUnitOfWork(self.work.db)).stage_import(command, parse_inventory(command), source_audit_id=expected_base)
+            result = AuditService(AuditUnitOfWork(self.work.db)).stage_import(command, parse_inventory(command), source_audit_id=expected_base, expected_impact=expected_impact)
             self.repository.bind_applied(chat, turn, result.id)
             return {"audit_id": result.id, "affected_rows": affected_rows, "summary": result.summary}
 

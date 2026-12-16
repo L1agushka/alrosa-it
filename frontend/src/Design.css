@@ -875,3 +875,13 @@ textarea { resize:vertical; }
   .privacy-settings input[role=switch] { appearance:auto; }
   .privacy-settings input[role=switch]::before { display:none; }
 }
+
+.change-proposal .impact-waves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 84px), 1fr));
+  gap: 8px;
+  margin: 8px 0 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.impact-waves strong { display: block; color: var(--ice); font-size: 16px; }

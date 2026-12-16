@@ -13,6 +13,7 @@ def propose(
 ) -> tuple[tuple[InventoryItem, ...], dict]:
     updated = list(items)
     ids = {item.workstation_id for item in items}
+    assigned = {}
     for change in changes:
         scope = change.selector
         if set(scope.workstation_ids) - ids:
@@ -23,15 +24,25 @@ def propose(
         if "installed_software" in values:
             values["installed_software"] = tuple(dict.fromkeys(name.strip() for name in values["installed_software"]))
         matched = 0
-        for index, item in enumerate(updated):
+        # Each selector refers to the original snapshot, even after a department move.
+        for index, item in enumerate(items):
             if scope.department and item.department != scope.department:
                 continue
             if scope.workstation_ids and item.workstation_id not in scope.workstation_ids:
                 continue
             if scope.user_fullname and (item.user_fullname or "").casefold() != scope.user_fullname.casefold():
                 continue
-            updated[index] = replace(item, **values)
+            for field, value in values.items():
+                key = (index, field)
+                if key in assigned and assigned[key] != value:
+                    raise AuditError("conflicting_changes", "Одному полю назначены разные значения. Уточните правку.", 422)
+                assigned[key] = value
+            updated[index] = replace(updated[index], **values)
             matched += 1
+        if scope.user_fullname and matched > 1 and not scope.workstation_ids:
+            raise AuditError("ambiguous_employee", "Найдено несколько рабочих мест сотрудника. Укажите номер ПК.", 422)
+        if scope.workstation_ids and matched != len(set(scope.workstation_ids)):
+            raise AuditError("partial_selection", "Часть номеров не соответствует выбранному отделу или сотруднику.", 422)
         if not matched:
             raise AuditError("empty_selection", "Предложение не нашло подходящих строк. Уточните подразделение или номер места", 422)
     differences = []
@@ -60,6 +71,8 @@ def propose(
         item = InventoryItem(**fields, user_fullname=names.get(addition.workstation_id, "").strip() or None)
         new_rows.append(asdict(item))
         updated.append(item)
+    if any(";" in name for item in updated for name in item.installed_software):
+        raise AuditError("invalid_program_name", "Передайте каждую программу отдельным элементом списка.", 422)
     return tuple(updated), {"affected_rows": changed_count + len(new_rows), "updated_rows": changed_count,
                             "total_rows": len(items), "additions": new_rows, "sample": differences, "sample_limit": 50}
 
