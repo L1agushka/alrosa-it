@@ -208,6 +208,19 @@ def test_restricted_context_stream(monkeypatch):
         assert turn["response"]["plan_proposal"]["step"]
         assert len(turn["response"]["diagram"]["nodes"]) == 4
         assert len(guest.get("/api/v1/audit/history").json()) == 1
+        def software(messages, endpoint, **kwargs):
+            if "Результат инструмента" not in messages[-1]["content"]:
+                return {"software_impact":{"department":"Инженеры","software":"AutoCAD"}}, {}
+            info = json.loads(messages[-1]["content"].split(": ",1)[1])
+            assert info["department_waves_before"] == [8,0,8]
+            assert info["department_waves_after"] == [16,0,0]
+            assert info["machines_with_software"]["matched"] == info["first_wave_gain"] == 8
+            return {"answer":{"message":"Восемь мест"}}, {}
+        monkeypatch.setattr(assistant,"complete_json",software)
+        projection = guest.post(prefix+"/conversations/"+chat["id"]+"/turns",json={
+            "request_id":str(uuid4()),"registry_model":True,"message":"Проверь AutoCAD"}).json()
+        assert "8 → 16" in projection["response"]["plan_proposal"]["step"]["criteria"]
+
         def restricted(messages, endpoint, **kwargs):
             if "Результат инструмента" in messages[-1]["content"]:
                 assert "нужны разрешения" in messages[-1]["content"]

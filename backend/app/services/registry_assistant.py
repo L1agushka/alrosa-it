@@ -237,7 +237,7 @@ def analyse(messages: list[dict[str, str]], citations: dict[str, dict],
 def with_calculations(answer: MigrationAnswer, reports: list, audit_id: int) -> MigrationAnswer:
     """Only the service constructs the receipt. A projection is never a registry edit."""
     title, before, after, note = reports[-1]
-    facts = [f"Проверка №{audit_id} · {scope} · Готовы {a} → {b}. {text}" for scope,a,b,text in reports]
+    facts = [f"Проверка №{audit_id} · {scope} · Первая волна {a} → {b}. {text}" for scope,a,b,text in reports]
     labels = [f"{title[:100]} · готовы {before}", "Проверить ограничения и смету",
               f"Дополнительно готовы {after-before}", f"Прогноз · готовы {after}"]
     nodes = [dict(id=f"n{i}", label=labels[i], stage=stage, state="known" if i == 0 else "proposed")
@@ -245,7 +245,7 @@ def with_calculations(answer: MigrationAnswer, reports: list, audit_id: int) -> 
     diagram = dict(layout="migration_path", title="Прогноз по проверке №"+str(audit_id), nodes=nodes,
                    edges=[dict(source=f"n{i}",target=f"n{i+1}") for i in range(3)])
     step = {"title":f"Проверить вариант для группы «{title[:70]}»",
-            "criteria":f"Сверить прогноз {before} → {after} с повторной проверкой. {note}"}
+            "criteria":f"Первая волна {before} → {after}. Сверить с повторной проверкой. {note}"}
     return MigrationAnswer.model_validate(dict(
         message=answer.message, questions=answer.questions, unknowns=answer.unknowns,
         facts=facts, actions=answer.actions, diagram=diagram, plan_proposal={"step":step}))

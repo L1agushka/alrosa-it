@@ -625,8 +625,20 @@ class AssistantService:
                 except AuditError as exc:
                     return {"error":str(exc)}
                 title = f"{query.department} · {query.software}"
-                before, after = (data[key].get("ready", 0) for key in ("before","after"))
-                data["basis"] = "Совместимость предполагается только для прогноза по сохранённым правилам"
+                distribution = next((d for d in context.get("department_wave_counts", [])
+                                     if d["department"] == query.department), None)
+                if not distribution:
+                    return {"error":"Нет распределения по волнам для отдела."}
+                statuses = ("ready", "upgrade_required", "blocked")
+                waves = [distribution[f"wave_{i}"] for i in (1, 2, 3)]
+                projected = [n - data["before"].get(s, 0) + data["after"].get(s, 0)
+                             for n,s in zip(waves, statuses)]
+                before, after = waves[0], projected[0]
+                data = {"department":query.department, "software":query.software,
+                        "department_waves_before": waves, "department_waves_after": projected,
+                        "first_wave_gain": after - before, "machines_with_software":data}
+                data["basis"] = ("Волны 1, 2, 3 по всему отделу до и после. Для первой волны используй "
+                                 "первые значения массивов. Совместимость ПО предполагается для прогноза.")
                 note = "Сначала подтвердите совместимость ПО."
             else:
                 ctx = AuditUnitOfWork(self.work.db).audits.load_context(
@@ -637,7 +649,7 @@ class AssistantService:
                 result, _ = simulate(items, ctx, command_)
                 before, after = result.before[0], result.after[0]
                 title = query.department or "Весь реестр"
-                data = dict(department=title, before=result.before, after=result.after,
+                data = dict(department=title, before=result.before, after=result.after, first_wave_gain=after-before,
                             budget=query.budget, cost=result.upgrade.cost, training_rates_rub=prices.model_dump(),
                             count=len(result.changes), sample=[r.id for r in result.changes[:12]])
                 note = f"Учебные цены. Расходы {result.upgrade.cost} из {query.budget} ₽. Действующие правила."
